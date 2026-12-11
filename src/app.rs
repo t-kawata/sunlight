@@ -1,0 +1,608 @@
+use std::num::NonZeroU32;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{ModifiersState, PhysicalKey};
+use winit::window::{Window, WindowId};
+
+use crate::identity::ClientIdentity;
+use crate::input::{
+    MODIFIER_EXTENDED, ScrollCoalescer, is_extended_key, keycode_to_win32_vk,
+    modifiers_to_limelight, mouse_button_to_limelight, normalize_cursor_position,
+};
+use crate::macos_window::enter_native_macos_fullscreen;
+use crate::render::VideoRenderer;
+use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
+use crate::transport::{LimelightTransport, StreamParams, StreamTransport};
+
+pub const RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
+pub const OSD_DURATION: Duration = Duration::from_millis(1500);
+pub const FRAME_TICK: Duration = Duration::from_millis(16);
+pub const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
+pub const STREAM_WIDTH: u32 = 1920;
+pub const STREAM_HEIGHT: u32 = 1080;
+pub const STREAM_FPS: u32 = 60;
+pub const STREAM_BITRATE_KBPS: i32 = 15_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionState {
+    IdleOccluded,
+    Connecting,
+    ReconnectBackoff { next_attempt: Instant },
+    Streaming,
+}
+
+pub trait Clock {
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn now(&self) -> Instant;
+}
+
+#[derive(Debug, Default)]
+pub struct SystemClock;
+
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+impl Clock for SystemClock {
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+pub struct ConnectionController<T: StreamTransport, C: Clock> {
+    pub state: ConnectionState,
+    pub transport: T,
+    pub osd_until: Option<Instant>,
+    pub attempts: u32,
+    clock: C,
+}
+
+impl<T: StreamTransport, C: Clock> ConnectionController<T, C> {
+    pub fn new(transport: T, clock: C) -> Self {
+        Self {
+            state: ConnectionState::IdleOccluded,
+            transport,
+            osd_until: None,
+            attempts: 0,
+            clock,
+        }
+    }
+
+    pub fn on_occluded(&mut self, occluded: bool) {
+        let now = self.clock.now();
+        if occluded {
+            self.transport.stop();
+            self.state = ConnectionState::IdleOccluded;
+            self.osd_until = None;
+        } else {
+            self.osd_until = Some(now + OSD_DURATION);
+            if self.state == ConnectionState::IdleOccluded {
+                self.state = ConnectionState::ReconnectBackoff {
+                    next_attempt: now + RECONNECT_BACKOFF,
+                };
+            }
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant, params: Option<&StreamParams>) {
+        match self.state {
+            ConnectionState::IdleOccluded => {}
+            ConnectionState::Connecting => {}
+            ConnectionState::Streaming => {
+                if !self.transport.is_connected() {
+                    self.transport.stop();
+                    self.state = ConnectionState::ReconnectBackoff {
+                        next_attempt: now + RECONNECT_BACKOFF,
+                    };
+                }
+            }
+            ConnectionState::ReconnectBackoff { next_attempt } => {
+                if now < next_attempt {
+                    return;
+                }
+                let Some(params) = params else {
+                    self.state = ConnectionState::ReconnectBackoff {
+                        next_attempt: now + RECONNECT_BACKOFF,
+                    };
+                    return;
+                };
+                self.attempts += 1;
+                match self.transport.start(params) {
+                    Ok(()) => self.state = ConnectionState::Streaming,
+                    Err(error) => {
+                        log::warn!("stream start failed: {error}");
+                        self.state = ConnectionState::ReconnectBackoff {
+                            next_attempt: now + RECONNECT_BACKOFF,
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn next_wake_deadline(&self) -> Option<Instant> {
+        match self.state {
+            ConnectionState::ReconnectBackoff { next_attempt } => Some(next_attempt),
+            ConnectionState::Streaming => Some(self.clock.now() + FRAME_TICK),
+            ConnectionState::IdleOccluded | ConnectionState::Connecting => None,
+        }
+    }
+}
+
+async fn build_stream_params(
+    host: String,
+    identity: ClientIdentity,
+    width: u32,
+    height: u32,
+) -> Result<StreamParams, String> {
+    let endpoint = HostEndpoint::new(host.clone());
+    let trust = match identity.pinned_server_certificate(&host) {
+        Ok(certificate) => TlsTrust::Pinned(certificate.to_string()),
+        Err(_) => TlsTrust::Bootstrap,
+    };
+    let info = fetch_server_info(&endpoint, &identity, &trust, HTTP_TIMEOUT)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !info.paired {
+        return Err("host reports PairStatus=0".to_string());
+    }
+    let launch = launch_or_resume_desktop(
+        &endpoint,
+        &identity,
+        &trust,
+        width,
+        height,
+        STREAM_FPS,
+        info.current_game,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(StreamParams {
+        host_ip: host,
+        app_version: info.app_version,
+        gfe_version: info.gfe_version,
+        rtsp_session_url: launch.rtsp_session_url,
+        server_codec_mode_support: info.server_codec_mode_support as i32,
+        width: width as i32,
+        height: height as i32,
+        fps: STREAM_FPS as i32,
+        bitrate_kbps: STREAM_BITRATE_KBPS,
+        rikey: launch.rikey,
+        rikey_id: launch.rikey_id as i32,
+    })
+}
+
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+struct WorkerApp {
+    runtime: Handle,
+    host_ip: String,
+    label: String,
+    identity: ClientIdentity,
+    window: Option<Rc<Window>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    renderer: VideoRenderer,
+    controller: ConnectionController<LimelightTransport, SystemClock>,
+    modifiers: ModifiersState,
+    scroll: ScrollCoalescer,
+    stream_width: u32,
+    stream_height: u32,
+    params_tx: UnboundedSender<Result<StreamParams, String>>,
+    params_rx: UnboundedReceiver<Result<StreamParams, String>>,
+    fetch_pending: bool,
+}
+
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+impl WorkerApp {
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn new(
+        runtime: Handle,
+        host_ip: String,
+        label: String,
+        identity: ClientIdentity,
+    ) -> Result<Self, String> {
+        let (params_tx, params_rx) = unbounded_channel();
+        Ok(Self {
+            runtime,
+            host_ip,
+            label,
+            identity,
+            window: None,
+            surface: None,
+            renderer: VideoRenderer::new()?,
+            controller: ConnectionController::new(LimelightTransport::new(), SystemClock),
+            modifiers: ModifiersState::empty(),
+            scroll: ScrollCoalescer::new(),
+            stream_width: STREAM_WIDTH,
+            stream_height: STREAM_HEIGHT,
+            params_tx,
+            params_rx,
+            fetch_pending: false,
+        })
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn request_params(&mut self, now: Instant) {
+        if self.fetch_pending {
+            return;
+        }
+        let ConnectionState::ReconnectBackoff { next_attempt } = self.controller.state else {
+            return;
+        };
+        if now < next_attempt {
+            return;
+        }
+        self.fetch_pending = true;
+        let runtime = self.runtime.clone();
+        let host = self.host_ip.clone();
+        let identity = self.identity.clone();
+        let sender = self.params_tx.clone();
+        let width = self.stream_width;
+        let height = self.stream_height;
+        runtime.spawn(async move {
+            let result = build_stream_params(host, identity, width, height).await;
+            let _ = sender.send(result);
+        });
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn drain_params(&mut self, now: Instant) {
+        while let Ok(result) = self.params_rx.try_recv() {
+            self.fetch_pending = false;
+            match result {
+                Ok(params) => self.controller.tick(now, Some(&params)),
+                Err(error) => {
+                    log::warn!("reconnect preparation failed: {error}");
+                    self.controller.tick(now, None);
+                }
+            }
+        }
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn handle_redraw(&mut self, now: Instant) {
+        if let Some(frame) = self.controller.transport.take_frame() {
+            self.renderer.decode_annex_b(&frame.data);
+            crate::telemetry::DECODED_FRAMES.store(
+                self.renderer.decoded_frames,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+        let osd_label = self
+            .controller
+            .osd_until
+            .filter(|until| now < *until)
+            .map(|_| format!("{} | {}", self.label, self.host_ip));
+
+        if let (Some(window), Some(surface)) = (&self.window, &mut self.surface) {
+            let size = window.inner_size();
+            let (Some(width), Some(height)) =
+                (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+            else {
+                return;
+            };
+            if surface.resize(width, height).is_err() {
+                return;
+            }
+            let Ok(mut buffer) = surface.buffer_mut() else {
+                return;
+            };
+            self.renderer.composite_to_surface(
+                &mut buffer,
+                width.get() as usize,
+                height.get() as usize,
+                osd_label.as_deref(),
+            );
+            let _ = buffer.present();
+        }
+    }
+}
+
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+impl ApplicationHandler for WorkerApp {
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attributes =
+            Window::default_attributes().with_title(format!("{} ({})", self.label, self.host_ip));
+        let Ok(window) = event_loop.create_window(attributes) else {
+            event_loop.exit();
+            return;
+        };
+        let window = Rc::new(window);
+        if !enter_native_macos_fullscreen(&window) {
+            log::warn!("native fullscreen request failed");
+        }
+        let Ok(context) = softbuffer::Context::new(window.clone()) else {
+            event_loop.exit();
+            return;
+        };
+        let Ok(surface) = softbuffer::Surface::new(&context, window.clone()) else {
+            event_loop.exit();
+            return;
+        };
+        self.surface = Some(surface);
+        self.window = Some(window);
+        self.controller.on_occluded(false);
+        self.request_params(Instant::now());
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let now = Instant::now();
+        match event {
+            WindowEvent::CloseRequested => {
+                self.controller.transport.stop();
+                event_loop.exit();
+            }
+            WindowEvent::Occluded(occluded) => {
+                self.controller.on_occluded(occluded);
+                if !occluded {
+                    self.request_params(now);
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(window) = &self.window {
+                    let size = window.inner_size();
+                    let (x, y) = normalize_cursor_position(
+                        position.x,
+                        position.y,
+                        size.width,
+                        size.height,
+                        self.stream_width,
+                        self.stream_height,
+                    );
+                    self.controller.transport.send_mouse_position(
+                        x,
+                        y,
+                        self.stream_width as i16,
+                        self.stream_height as i16,
+                    );
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if let Some(button) = mouse_button_to_limelight(button) {
+                    let action = match state {
+                        ElementState::Pressed => 0x07,
+                        ElementState::Released => 0x08,
+                    };
+                    self.controller.transport.send_mouse_button(action, button);
+                }
+            }
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                if let Some((x, y)) = self.scroll.push(delta, phase, now) {
+                    self.controller.transport.send_scroll(x, y);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key
+                    && let Some(virtual_key) = keycode_to_win32_vk(code)
+                {
+                    let action = match event.state {
+                        ElementState::Pressed => 0x03,
+                        ElementState::Released => 0x04,
+                    };
+                    let mut modifiers = modifiers_to_limelight(self.modifiers);
+                    if is_extended_key(code) {
+                        modifiers |= MODIFIER_EXTENDED;
+                    }
+                    self.controller
+                        .transport
+                        .send_key(virtual_key, action, modifiers);
+                }
+            }
+            WindowEvent::RedrawRequested => self.handle_redraw(now),
+            _ => {}
+        }
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        if let Some((x, y)) = self.scroll.poll_flush(now) {
+            self.controller.transport.send_scroll(x, y);
+        }
+
+        self.request_params(now);
+        self.drain_params(now);
+
+        if self.controller.state != ConnectionState::IdleOccluded
+            && let Some(window) = &self.window
+        {
+            window.request_redraw();
+        }
+
+        let wake = match (
+            self.controller.next_wake_deadline(),
+            self.scroll.next_deadline(),
+        ) {
+            (Some(first), Some(second)) => Some(first.min(second)),
+            (first, second) => first.or(second),
+        };
+        match wake {
+            Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+}
+
+pub fn run_window_worker(
+    runtime: Handle,
+    host_ip: String,
+    label: String,
+    identity: ClientIdentity,
+) -> Result<(), String> {
+    crate::telemetry::init();
+    let event_loop = EventLoop::new().map_err(|error| format!("EventLoop init: {error}"))?;
+    let mut app = WorkerApp::new(runtime, host_ip, label, identity)?;
+    event_loop
+        .run_app(&mut app)
+        .map_err(|error| format!("EventLoop run: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::transport::{TransportError, VideoFramePacket};
+
+    #[derive(Clone)]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    struct FakeClock {
+        now: Arc<std::sync::Mutex<Instant>>,
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    impl FakeClock {
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn at(now: Instant) -> Self {
+            Self {
+                now: Arc::new(std::sync::Mutex::new(now)),
+            }
+        }
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    impl Clock for FakeClock {
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn now(&self) -> Instant {
+            self.now
+                .lock()
+                .map(|now| *now)
+                .unwrap_or_else(|_| Instant::now())
+        }
+    }
+
+    #[derive(Default)]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    struct FakeTransport {
+        connected: bool,
+        stop_count: u32,
+        start_count: u32,
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    impl StreamTransport for FakeTransport {
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn start(&mut self, _params: &StreamParams) -> Result<(), TransportError> {
+            self.start_count += 1;
+            self.connected = true;
+            Ok(())
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn stop(&mut self) {
+            self.connected = false;
+            self.stop_count += 1;
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn is_connected(&self) -> bool {
+            self.connected
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn rx_bytes(&self) -> u64 {
+            0
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn rx_units(&self) -> u64 {
+            0
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn take_frame(&self) -> Option<VideoFramePacket> {
+            None
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn send_mouse_position(&self, x: i16, y: i16, width: i16, height: i16) {
+            let _ = (x, y, width, height);
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn send_mouse_button(&self, action: i8, button: i32) {
+            let _ = (action, button);
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn send_scroll(&self, x: i16, y: i16) {
+            let _ = (x, y);
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn send_key(&self, key: i16, action: i8, modifiers: i8) {
+            let _ = (key, action, modifiers);
+        }
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn params() -> StreamParams {
+        StreamParams {
+            host_ip: "127.0.0.1".to_string(),
+            app_version: "7.1.431.-1".to_string(),
+            gfe_version: "3.23.0.74".to_string(),
+            rtsp_session_url: "rtsp://127.0.0.1:48010".to_string(),
+            server_codec_mode_support: 0x0100,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate_kbps: 10_000,
+            rikey: [0u8; 16],
+            rikey_id: 1,
+        }
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_occlusion_stops_and_retries_at_500ms() {
+        let clock = FakeClock::at(Instant::now());
+        let mut controller = ConnectionController::new(FakeTransport::default(), clock.clone());
+        controller.on_occluded(true);
+        assert_eq!(controller.state, ConnectionState::IdleOccluded);
+        assert_eq!(controller.transport.stop_count, 1);
+
+        controller.on_occluded(false);
+        let start = clock.now();
+        controller.tick(start + Duration::from_millis(499), None);
+        assert_eq!(controller.attempts, 0);
+        controller.tick(start + Duration::from_millis(500), Some(&params()));
+        assert_eq!(controller.attempts, 1);
+        assert_eq!(controller.state, ConnectionState::Streaming);
+        assert_eq!(controller.transport.rx_bytes(), 0);
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_unexpected_drop_enters_backoff_and_recovers() {
+        let clock = FakeClock::at(Instant::now());
+        let mut controller = ConnectionController::new(FakeTransport::default(), clock.clone());
+        controller.on_occluded(false);
+        let start = clock.now();
+        controller.tick(start + Duration::from_millis(500), Some(&params()));
+        assert_eq!(controller.state, ConnectionState::Streaming);
+        controller.transport.connected = false;
+        let drop_time = start + Duration::from_millis(600);
+        controller.tick(drop_time, None);
+        assert!(matches!(
+            controller.state,
+            ConnectionState::ReconnectBackoff { .. }
+        ));
+        controller.tick(drop_time + Duration::from_millis(500), Some(&params()));
+        assert_eq!(controller.state, ConnectionState::Streaming);
+        assert_eq!(controller.transport.start_count, 2);
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_idle_occluded_has_no_wake_deadline() {
+        let clock = FakeClock::at(Instant::now());
+        let mut controller = ConnectionController::new(FakeTransport::default(), clock);
+        controller.on_occluded(true);
+        assert_eq!(controller.next_wake_deadline(), None);
+    }
+}

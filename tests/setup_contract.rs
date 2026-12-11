@@ -1,0 +1,155 @@
+use std::fs;
+use std::process::Command;
+
+// @verifies C018
+#[test]
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+fn c018_client_setup_is_non_root_and_does_not_manage_sunshine() {
+    let script = fs::read_to_string("setup-sunlight.sh").expect("client setup script");
+    for required in [
+        "cargo build --release",
+        "cargo test",
+        "vendor/moonlight-common-c",
+        "Library/Application Support/sunlight-client",
+        "--check",
+    ] {
+        assert!(
+            script.contains(required),
+            "missing client setup step: {required}"
+        );
+    }
+
+    for forbidden in ["brew services", "launchctl", "launchctl bootstrap gui"] {
+        assert!(
+            !script.contains(forbidden),
+            "client setup must not manage daemons: {forbidden}"
+        );
+    }
+    assert!(
+        !script
+            .lines()
+            .any(|line| line.trim_start().starts_with("sudo ")),
+        "client setup must run without sudo"
+    );
+    assert!(
+        !script.contains("install-sunshine.sh"),
+        "client setup must not invoke the server installer"
+    );
+
+    let syntax = Command::new("bash")
+        .arg("-n")
+        .arg("setup-sunlight.sh")
+        .status()
+        .expect("bash syntax check");
+    assert!(syntax.success(), "setup-sunlight.sh failed bash -n");
+}
+
+// @verifies C018
+#[test]
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+fn c018_local_e2e_setup_is_separate_and_requires_explicit_virtualhid_sudo() {
+    let script = fs::read_to_string("setup-local-e2e.sh").expect("local E2E setup script");
+    let broker_script =
+        fs::read_to_string("install-libvirtualhid.sh").expect("broker installer script");
+
+    for required in [
+        "install-libvirtualhid.sh",
+        "libvirtualhid",
+        "qtbase",
+        "--check",
+        "--no-run",
+        "--request-tcc",
+        "tests/tcc_probe.m",
+    ] {
+        assert!(
+            script.contains(required),
+            "missing local E2E setup step: {required}"
+        );
+    }
+    for required in [
+        "libvirtualhid",
+        "VirtualHIDBroker",
+        "sudo",
+        "https://github.com/LizardByte/libvirtualhid/releases/download/",
+        "ca7c5afecdc3109756376db3d980408d5c6ea7426ed8fa7be15f9d94441fc16e",
+        "shasum -a 256",
+        "curl --fail",
+        "wait_for_virtualhid",
+        "--sha256",
+        "--download-only",
+    ] {
+        assert!(
+            broker_script.contains(required),
+            "missing broker installer step: {required}"
+        );
+    }
+    let tcc_probe = fs::read_to_string("tests/tcc_probe.m").expect("TCC probe source");
+    assert!(
+        tcc_probe.contains("CGRequestScreenCaptureAccess"),
+        "TCC probe must request Screen Recording permission"
+    );
+    assert!(
+        tcc_probe.contains("AXIsProcessTrustedWithOptions"),
+        "TCC probe must request Accessibility permission"
+    );
+    assert!(
+        !script.contains("/tmp/libvirtualhid.dmg"),
+        "local E2E setup must not depend on an undocumented DMG path"
+    );
+    for forbidden in ["brew services", "launchctl bootstrap gui"] {
+        assert!(
+            !script.contains(forbidden),
+            "local E2E setup must not daemonize Sunshine: {forbidden}"
+        );
+    }
+
+    for path in ["setup-local-e2e.sh", "install-libvirtualhid.sh"] {
+        let syntax = Command::new("bash")
+            .arg("-n")
+            .arg(path)
+            .status()
+            .expect("bash syntax check");
+        assert!(syntax.success(), "{path} failed bash -n");
+    }
+
+    let probe_syntax = Command::new("/usr/bin/clang")
+        .args([
+            "-fobjc-arc",
+            "-framework",
+            "Foundation",
+            "-framework",
+            "CoreGraphics",
+            "-framework",
+            "ApplicationServices",
+            "-fsyntax-only",
+            "tests/tcc_probe.m",
+        ])
+        .status()
+        .expect("clang TCC probe syntax check");
+    assert!(
+        probe_syntax.success(),
+        "tests/tcc_probe.m failed clang syntax"
+    );
+}
+
+// @verifies C018
+#[test]
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+fn c018_readme_documents_the_three_setup_paths() {
+    let readme = fs::read_to_string("README.md").expect("README");
+    for required in [
+        "setup-sunlight.sh",
+        "setup-local-e2e.sh",
+        "install-sunshine.sh",
+        "libvirtualhid",
+        "TCC",
+        "MacBook Pro",
+        "Mac Studio",
+        "does not daemonize",
+        "v2026.1209.17.19",
+        "SHA-256",
+        "--request-tcc",
+    ] {
+        assert!(readme.contains(required), "README is missing: {required}");
+    }
+}

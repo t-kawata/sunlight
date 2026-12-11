@@ -1,0 +1,246 @@
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use winit::keyboard::KeyCode;
+
+use crate::app::{ConnectionController, ConnectionState, SystemClock};
+use crate::identity::ClientIdentity;
+use crate::input::keycode_to_win32_vk;
+use crate::pairing::{HttpPairingApi, PinApprovalMode, generate_pin, pair_with_host};
+use crate::render::VideoRenderer;
+use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
+use crate::transport::{LimelightTransport, StreamParams, StreamTransport};
+
+const E2E_FRAME_TIMEOUT: Duration = Duration::from_secs(12);
+const E2E_FRAME_POLL: Duration = Duration::from_millis(16);
+const E2E_RESTART_TIMEOUT: Duration = Duration::from_secs(15);
+const E2E_STREAM_WIDTH: u32 = 1920;
+const E2E_STREAM_HEIGHT: u32 = 1080;
+const E2E_BITRATE_KBPS: i32 = 10_000;
+const E2E_FPS: u32 = 60;
+const E2E_INPUT_SETTLE: Duration = Duration::from_millis(80);
+const E2E_OCCLUSION_SETTLE: Duration = Duration::from_millis(300);
+const E2E_OCCLUSION_WINDOW: Duration = Duration::from_secs(1);
+const E2E_RECONNECT_DELAY: Duration = Duration::from_millis(500);
+const BUTTON_ACTION_PRESS: i8 = 0x07;
+const BUTTON_ACTION_RELEASE: i8 = 0x08;
+const BUTTON_LEFT: i32 = 0x01;
+const KEY_ACTION_DOWN: i8 = 0x03;
+const KEY_ACTION_UP: i8 = 0x04;
+
+fn trust_for(identity: &ClientIdentity, host: &str) -> TlsTrust {
+    identity
+        .pinned_server_certificate(host)
+        .map(|certificate| TlsTrust::Pinned(certificate.to_string()))
+        .unwrap_or(TlsTrust::Bootstrap)
+}
+
+async fn launch_params(
+    endpoint: &HostEndpoint,
+    identity: &ClientIdentity,
+) -> Result<StreamParams, String> {
+    let trust = trust_for(identity, &endpoint.ip);
+    let info = fetch_server_info(endpoint, identity, &trust, Duration::from_secs(3))
+        .await
+        .map_err(|error| format!("serverinfo failed: {error}"))?;
+    if !info.paired {
+        return Err("PairStatus is still 0".to_string());
+    }
+    let launch = launch_or_resume_desktop(
+        endpoint,
+        identity,
+        &trust,
+        E2E_STREAM_WIDTH,
+        E2E_STREAM_HEIGHT,
+        E2E_FPS,
+        info.current_game,
+    )
+    .await
+    .map_err(|error| format!("launch failed: {error}"))?;
+    Ok(StreamParams {
+        host_ip: endpoint.ip.clone(),
+        app_version: info.app_version,
+        gfe_version: info.gfe_version,
+        rtsp_session_url: launch.rtsp_session_url,
+        server_codec_mode_support: info.server_codec_mode_support as i32,
+        width: E2E_STREAM_WIDTH as i32,
+        height: E2E_STREAM_HEIGHT as i32,
+        fps: E2E_FPS as i32,
+        bitrate_kbps: E2E_BITRATE_KBPS,
+        rikey: launch.rikey,
+        rikey_id: launch.rikey_id as i32,
+    })
+}
+
+fn wait_for_decoded_frames(
+    renderer: &mut VideoRenderer,
+    controller: &ConnectionController<LimelightTransport, SystemClock>,
+    minimum_frames: u64,
+    timeout: Duration,
+) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Some(frame) = controller.transport.take_frame() {
+            renderer.decode_annex_b(&frame.data);
+            if renderer.decoded_frames >= minimum_frames {
+                return Ok(());
+            }
+        }
+        std::thread::sleep(E2E_FRAME_POLL);
+    }
+    Err(format!(
+        "decoded {} frames, expected at least {minimum_frames}",
+        renderer.decoded_frames
+    ))
+}
+
+fn send_input_roundtrip(
+    controller: &ConnectionController<LimelightTransport, SystemClock>,
+    events_log: &Path,
+) -> Result<(), String> {
+    controller.transport.send_mouse_position(
+        960,
+        540,
+        E2E_STREAM_WIDTH as i16,
+        E2E_STREAM_HEIGHT as i16,
+    );
+    std::thread::sleep(E2E_INPUT_SETTLE);
+    controller
+        .transport
+        .send_mouse_button(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+    std::thread::sleep(E2E_INPUT_SETTLE);
+    controller
+        .transport
+        .send_mouse_button(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+    std::thread::sleep(E2E_INPUT_SETTLE);
+    controller.transport.send_scroll(0, 120);
+    std::thread::sleep(E2E_INPUT_SETTLE);
+    let key_a =
+        keycode_to_win32_vk(KeyCode::KeyA).ok_or_else(|| "KeyA is not mapped".to_string())?;
+    controller.transport.send_key(key_a, KEY_ACTION_DOWN, 0);
+    std::thread::sleep(E2E_INPUT_SETTLE);
+    controller.transport.send_key(key_a, KEY_ACTION_UP, 0);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(log) = std::fs::read_to_string(events_log)
+            && log.contains("MOUSE_DOWN")
+            && log.contains("SCROLL")
+            && log.contains("KEY_DOWN")
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("e2e_target did not observe MOUSE_DOWN, SCROLL, and KEY_DOWN".to_string())
+}
+
+pub async fn run_e2e_verify(
+    ip: &str,
+    admin_user: &str,
+    admin_pass: &str,
+    events_log_path: &Path,
+    config_dir: &Path,
+    restart_cmd: Option<&str>,
+) -> Result<(), String> {
+    crate::telemetry::init();
+    let mut identity =
+        ClientIdentity::load_or_create(config_dir).map_err(|error| error.to_string())?;
+    let endpoint = HostEndpoint::new(ip);
+    let initial_trust = trust_for(&identity, ip);
+    let before = fetch_server_info(&endpoint, &identity, &initial_trust, Duration::from_secs(3))
+        .await
+        .map_err(|error| format!("pre-pair /serverinfo failed: {error}"))?;
+
+    if !before.paired {
+        let api = Arc::new(
+            HttpPairingApi::from_identity(
+                &identity,
+                Some((admin_user.to_string(), admin_pass.to_string())),
+            )
+            .map_err(|error| error.to_string())?,
+        );
+        let pin = generate_pin();
+        pair_with_host(
+            api,
+            &endpoint,
+            &mut identity,
+            &pin,
+            PinApprovalMode::Headless {
+                client_name: "sunlight-e2e",
+            },
+        )
+        .await
+        .map_err(|error| format!("headless pairing failed: {error}"))?;
+        identity
+            .save(config_dir)
+            .map_err(|error| error.to_string())?;
+    }
+
+    let params = launch_params(&endpoint, &identity).await?;
+    let transport = LimelightTransport::new();
+    let mut controller = ConnectionController::new(transport, SystemClock);
+    controller.on_occluded(false);
+    controller.tick(Instant::now() + E2E_RECONNECT_DELAY, Some(&params));
+    if controller.state != ConnectionState::Streaming {
+        return Err("LimelightTransport did not enter Streaming".to_string());
+    }
+
+    let mut renderer = VideoRenderer::new()?;
+    wait_for_decoded_frames(&mut renderer, &controller, 5, E2E_FRAME_TIMEOUT)?;
+    send_input_roundtrip(&controller, events_log_path)?;
+
+    controller.on_occluded(true);
+    std::thread::sleep(E2E_OCCLUSION_SETTLE);
+    let rx_before = controller.transport.rx_bytes();
+    std::thread::sleep(E2E_OCCLUSION_WINDOW);
+    let rx_after = controller.transport.rx_bytes();
+    if rx_after != rx_before {
+        return Err(format!(
+            "occluded transport received {} bytes",
+            rx_after.saturating_sub(rx_before)
+        ));
+    }
+
+    if let Some(command) = restart_cmd {
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .status()
+            .map_err(|error| format!("restart command failed: {error}"))?;
+        if !status.success() {
+            return Err(format!("restart command exited with {status}"));
+        }
+
+        let restart_deadline = Instant::now() + E2E_RESTART_TIMEOUT;
+        let restarted_params = loop {
+            if Instant::now() >= restart_deadline {
+                return Err("Sunshine did not return after restart".to_string());
+            }
+            match launch_params(&endpoint, &identity).await {
+                Ok(params) => break params,
+                Err(_) => std::thread::sleep(Duration::from_millis(250)),
+            }
+        };
+        controller.on_occluded(false);
+        controller.tick(
+            Instant::now() + E2E_RECONNECT_DELAY,
+            Some(&restarted_params),
+        );
+        if controller.state != ConnectionState::Streaming {
+            return Err("same controller did not recover after restart".to_string());
+        }
+        let frames_before = renderer.decoded_frames;
+        wait_for_decoded_frames(
+            &mut renderer,
+            &controller,
+            frames_before + 3,
+            E2E_FRAME_TIMEOUT,
+        )?;
+    }
+
+    controller.transport.stop();
+    Ok(())
+}

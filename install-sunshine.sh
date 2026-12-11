@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VDISPLAY_SOURCE="${SCRIPT_DIR}/installer/macstudio-vdisplay.m"
+VDISPLAY_PLIST_SOURCE="${SCRIPT_DIR}/installer/com.macstudio.vdisplay.plist"
+SUNSHINE_PLIST_SOURCE="${SCRIPT_DIR}/installer/com.lizardbyte.sunshine.plist"
+VDISPLAY_BIN="/usr/local/bin/macstudio-vdisplay"
+SUNSHINE_BIN="/opt/homebrew/bin/sunshine"
+INPUT_BROKER_APP="/Applications/VirtualHIDBroker.app"
+INPUT_BROKER_PLIST="/Library/LaunchDaemons/dev.lizardbyte.app.libvirtualhid.plist"
+
+check_input_broker() {
+  [[ -d "${INPUT_BROKER_APP}" && -f "${INPUT_BROKER_PLIST}" ]] || return 1
+  pgrep -x VirtualHIDBroker >/dev/null 2>&1
+}
+
+find_homebrew() {
+  local candidate
+  for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [[ -x "${candidate}" ]]; then
+      printf '%s\n' "${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_sunshine_installed() {
+  if [[ -x "${SUNSHINE_BIN}" ]]; then
+    return
+  fi
+
+  local brew_bin
+  brew_bin="$(find_homebrew)" ||
+    {
+      echo "ERROR: Homebrew is not installed; install it before this script." >&2
+      exit 1
+    }
+
+  echo "==> Installing Sunshine with Homebrew"
+  sudo -u "${TARGET_USER}" "${brew_bin}" tap LizardByte/homebrew >/dev/null 2>&1 || true
+  sudo -u "${TARGET_USER}" env HOMEBREW_NO_AUTO_UPDATE=1 \
+    "${brew_bin}" install LizardByte/homebrew/sunshine
+  if [[ ! -x "${SUNSHINE_BIN}" ]]; then
+    echo "ERROR: Sunshine installation did not create ${SUNSHINE_BIN}." >&2
+    exit 1
+  fi
+}
+
+check_sunshine_paired() {
+  local state_file="$1"
+  [[ -f "${state_file}" ]] || return 1
+  python3 - "${state_file}" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    devices = data.get("root", {}).get("named_devices", [])
+    sys.exit(0 if isinstance(devices, list) and len(devices) >= 1 else 1)
+except Exception:
+    sys.exit(1)
+PY
+}
+
+build_vdisplay_binary() {
+  local output_binary="$1"
+  /usr/bin/clang -fobjc-arc -framework Foundation -framework CoreGraphics \
+    "${VDISPLAY_SOURCE}" -o "${output_binary}"
+}
+
+write_sunshine_conf() {
+  local conf_dir="$1"
+  local target_name="$2"
+  local owner="${3:-}"
+  local conf_file="${conf_dir}/sunshine.conf"
+  local temporary_file
+
+  mkdir -p "${conf_dir}"
+  touch "${conf_file}"
+  temporary_file="$(mktemp)"
+  grep -vE '^(sunshine_name|origin_web_ui_allowed)[[:space:]]*=' "${conf_file}" > "${temporary_file}" || true
+  {
+    printf 'sunshine_name = %s\n' "${target_name}"
+    printf 'origin_web_ui_allowed = lan\n'
+  } >> "${temporary_file}"
+  mv "${temporary_file}" "${conf_file}"
+  if [[ -n "${owner}" ]]; then
+    chown -R "${owner}" "${conf_dir}"
+  fi
+  chmod 700 "${conf_dir}"
+  chmod 600 "${conf_file}"
+}
+
+write_plists() {
+  local output_dir="$1"
+  mkdir -p "${output_dir}"
+  sed "s#/opt/homebrew/bin/sunshine#${SUNSHINE_BIN}#g" \
+    "${VDISPLAY_PLIST_SOURCE}" > "${output_dir}/com.macstudio.vdisplay.plist"
+  sed "s#/opt/homebrew/bin/sunshine#${SUNSHINE_BIN}#g" \
+    "${SUNSHINE_PLIST_SOURCE}" > "${output_dir}/com.lizardbyte.sunshine.plist"
+}
+
+lint_plists() {
+  local plist_dir="$1"
+  plutil -lint "${plist_dir}/com.macstudio.vdisplay.plist"
+  plutil -lint "${plist_dir}/com.lizardbyte.sunshine.plist"
+}
+
+case "${1:-}" in
+  --build-vdisplay-only)
+    build_vdisplay_binary "${2:?missing output path}"
+    exit 0
+    ;;
+  --write-conf-only)
+    write_sunshine_conf "${2:?missing conf directory}" "${3:?missing name}" ""
+    exit 0
+    ;;
+  --write-plists-only)
+    write_plists "${2:?missing output directory}"
+    exit 0
+    ;;
+  --lint-plists)
+    lint_plists "${2:?missing plist directory}"
+    exit 0
+    ;;
+  --check-paired-json)
+    check_sunshine_paired "${2:?missing state json path}"
+    exit $?
+    ;;
+  --check-input-broker)
+    check_input_broker
+    exit $?
+    ;;
+esac
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "ERROR: Run with sudo: sudo ./install-sunshine.sh" >&2
+  exit 1
+fi
+
+TARGET_USER="${SUDO_USER:-}"
+if [[ -z "${TARGET_USER}" || "${TARGET_USER}" == "root" ]]; then
+  TARGET_USER="$(stat -f '%Su' /dev/console)"
+fi
+if [[ -z "${TARGET_USER}" || "${TARGET_USER}" == "root" || "${TARGET_USER}" == "loginwindow" ]]; then
+  echo "ERROR: could not resolve a non-root macOS user" >&2
+  exit 1
+fi
+TARGET_HOME="$(dscl . -read "/Users/${TARGET_USER}" NFSHomeDirectory | awk '{print $2}')"
+TARGET_UID="$(id -u "${TARGET_USER}")"
+USER_CONF_DIR="${TARGET_HOME}/.config/sunshine"
+ROOT_CONF_DIR="/var/root/.config/sunshine"
+
+echo "==> [1/6] Target identity: ${TARGET_USER} (UID: ${TARGET_UID})"
+if fdesetup status | grep -q "FileVault is On"; then
+  echo "WARNING: FileVault is on; cold-boot remote access requires it to be off." >&2
+fi
+ensure_sunshine_installed
+if ! check_input_broker; then
+  echo "==> Installing the libvirtualhid input broker"
+  bash "${SCRIPT_DIR}/install-libvirtualhid.sh" --ensure
+fi
+
+echo "==> [2/6] Building virtual display helper"
+if ! xcode-select -p >/dev/null 2>&1; then
+  xcode-select --install >/dev/null 2>&1 || true
+  echo "ERROR: Xcode Command Line Tools are required; complete the installer and rerun." >&2
+  exit 1
+fi
+mkdir -p /usr/local/bin
+build_vdisplay_binary "${VDISPLAY_BIN}"
+chown root:wheel "${VDISPLAY_BIN}"
+chmod 755 "${VDISPLAY_BIN}"
+
+echo "==> [3/6] Writing Sunshine configuration"
+write_sunshine_conf "${USER_CONF_DIR}" "${TARGET_USER}" "${TARGET_USER}:staff"
+write_sunshine_conf "${ROOT_CONF_DIR}" "${TARGET_USER}" "root:wheel"
+
+echo "==> [4/6] Installing LaunchAgents"
+write_plists "/Library/LaunchAgents"
+chown root:wheel /Library/LaunchAgents/com.macstudio.vdisplay.plist /Library/LaunchAgents/com.lizardbyte.sunshine.plist
+chmod 644 /Library/LaunchAgents/com.macstudio.vdisplay.plist /Library/LaunchAgents/com.lizardbyte.sunshine.plist
+lint_plists "/Library/LaunchAgents"
+
+launchctl bootout "gui/${TARGET_UID}/com.macstudio.vdisplay" 2>/dev/null || true
+launchctl bootout "gui/${TARGET_UID}/com.lizardbyte.sunshine" 2>/dev/null || true
+launchctl bootstrap "gui/${TARGET_UID}" /Library/LaunchAgents/com.macstudio.vdisplay.plist
+sleep 1
+launchctl bootstrap "gui/${TARGET_UID}" /Library/LaunchAgents/com.lizardbyte.sunshine.plist
+
+echo "==> [5/6] Grant Screen Recording and Accessibility to sunshine in System Settings."
+sudo -u "${TARGET_USER}" open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" || true
+read -r -p "Press Enter after granting both permissions > "
+
+echo "==> [6/6] Complete the Sunshine Web UI setup and PIN pairing."
+sudo -u "${TARGET_USER}" open "https://localhost:47990" || true
+while true; do
+  read -r -p "Press Enter after pairing completes > "
+  if check_sunshine_paired "${USER_CONF_DIR}/sunshine_state.json"; then
+    break
+  fi
+  echo "The state file has no named_devices entry yet; complete PIN pairing first."
+done
+
+cp -R "${USER_CONF_DIR}/"* "${ROOT_CONF_DIR}/"
+chown -R root:wheel "${ROOT_CONF_DIR}"
+chmod 700 "${ROOT_CONF_DIR}"
+find "${ROOT_CONF_DIR}" -type f -exec chmod 600 {} \;
+launchctl kickstart -k "gui/${TARGET_UID}/com.lizardbyte.sunshine"
+echo "Installation complete. Run the C-03b cold-boot checklist before relying on LoginWindow capture."

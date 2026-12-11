@@ -1,0 +1,61 @@
+use std::fs;
+use std::process::Command;
+
+// @verifies C018
+#[test]
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+fn c018_documentation_and_scripts_have_no_markdown_autolinks() {
+    for path in [
+        "README.md",
+        "install-sunshine.sh",
+        "setup-sunlight.sh",
+        "setup-local-e2e.sh",
+        "install-libvirtualhid.sh",
+        "tests/run_e2e.sh",
+        "tests/test_installer_logic.sh",
+        "docs/NEW.md",
+    ] {
+        let content = fs::read_to_string(path).expect("documentation file");
+        assert!(
+            !content.contains("](http"),
+            "{path} contains a Markdown autolink in a URL"
+        );
+    }
+
+    for script in [
+        "install-sunshine.sh",
+        "setup-sunlight.sh",
+        "setup-local-e2e.sh",
+        "install-libvirtualhid.sh",
+        "tests/run_e2e.sh",
+        "tests/test_installer_logic.sh",
+    ] {
+        let status = Command::new("bash")
+            .arg("-n")
+            .arg(script)
+            .status()
+            .expect("bash syntax check");
+        assert!(status.success(), "{script} failed bash -n");
+    }
+
+    let hosts_text = fs::read_to_string("hosts.example.json").expect("hosts example");
+    let hosts: serde_json::Value =
+        serde_json::from_str(&hosts_text).expect("hosts.example.json must be valid JSON");
+    let entries = hosts.as_array().expect("hosts example must be an array");
+    assert!(!entries.is_empty(), "hosts example must not be empty");
+    for entry in entries {
+        assert!(
+            entry
+                .get("ip")
+                .and_then(|value| value.as_str())
+                .is_some_and(|ip| !ip.is_empty()),
+            "every host entry must have a non-empty ip"
+        );
+        if let Some(name) = entry.get("name") {
+            assert!(
+                name.as_str().is_some_and(|value| !value.is_empty()),
+                "host name must be a non-empty string when present"
+            );
+        }
+    }
+}

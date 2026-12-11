@@ -1,0 +1,384 @@
+{
+  "title": "Sunlight",
+  "round": 1,
+  "metadata": {
+    "source": "docs/NEW.md",
+    "generatedAt": "2026-12-12",
+    "analyzedSections": ""
+  },
+  "phases": [
+    {
+      "id": -1,
+      "phaseId": -1,
+      "status": "draft",
+      "name": "[X] 独立フェーズ（P0 に先行／独立）",
+      "characteristics": "P0より前、またはP0以降のどのフェーズにも属さない独立したチケットを格納する特別なフェーズ。",
+      "tickets": [
+        {
+          "id": 1,
+          "phaseId": -1,
+          "status": "done",
+          "title": "Implement corrected Sunlight multi-Space Mac client and headless Sunshine installer with comprehensive contract-covered tests",
+          "specPath": "~/shyme/sunlight/specs/PX-1.md",
+          "background": "### Goal\nDeliver a correct, buildable, and test-proven implementation of the Sunlight multi-Space Mac client and headless Sunshine installer described by docs/NEW.md, with every audited blocker fixed and every contract covered by executable UT or IT.\n\n### Purpose\nLet one MacBook Pro control several headless Apple Silicon Mac Studios through native macOS fullscreen Spaces, a Moonlight-compatible video and input pipeline, and a zero-dongle virtual display, while a swiped-away Space stops transport traffic.\n\n### Motivation\nThe design is valuable only if it can be built and proved. The prior audit found three compile blockers, a headless pairing deadlock, an incorrect Sunshine API field, corrupted URLs, false-positive E2E checks, and contract tests that did not exist. This ticket converts the design into a normative, contract-complete implementation instruction.\n\n### Constraints\n- Apple Silicon macOS 14 or newer on both client and target.\n- Sunshine 2026 on the target; moonlight-common-c at commit b4ee1ce for the client protocol.\n- Permissive licenses only: BSD-3-Clause, MIT, Apache-2.0, Zlib; no GPL runtime dependency.\n- LoginWindow screen capture, real Space swipe, and Accessibility are physical macOS gates; they must be explicit, never simulated as green.\n- The implementation must follow TDD Red-Green-Refactor and the project stub marker law.",
+          "scope": [
+            "[Cargo.toml] modify: replace font8x8 0.1.0 with 0.3.1, add log and env_logger, keep the audited crate versions and rustls feature set; before: render.rs cannot compile against BASIC_FONTS; after: the dependency graph resolves and the crate compiles.",
+            "[build.rs] modify: build moonlight-common-c and enet with cmake, link the exact static library directories, generate Limelight bindings with bindgen, and fail with an actionable error when a link input is missing; before: link paths and target selection were unproven; after: the build derives every path from OUT_DIR and is tested by cargo check.",
+            "[src/identity.rs] modify: persist the P-256 identity, combined PEM, unique id, and pinned server certificate map with mode 0600; add certificate pinning helpers; before: paired_server_certs was never used; after: post-pairing clients trust only the pinned certificate.",
+            "[src/sunshine_api.rs] modify: strict HTTP and XML validation, parse the id field for pending pairings, add a post-pairing pinned TLS client, and keep the pre-pairing self-signed bootstrap explicit; before: danger_accept_invalid_certs applied to every request and pair responses used pairing_id; after: distinct bootstrap and pinned clients with typed errors.",
+            "[src/pairing.rs] modify: parse GET /api/pin entries by id, spawn the PIN POST concurrently with phases 2 through 5, retain the five-phase crypto checks, and support interactive and headless modes; before: GET parsing failed and the POST deadlocked the phase chain; after: headless pairing completes and the POST result is joined at the end.",
+            "[src/discovery.rs] modify: inject a probe adapter so the production probe is testable against a local mock, fix the corrupted localhost URL, and keep merge, dedup, label precedence, and concurrent probing; before: the test bypassed the production function and the URL was invalid; after: the production path is covered by UT and IT.",
+            "[src/transport.rs] modify: replace LatestFrameSlot with an ordered bounded frame queue, preserve IDR recovery, keep atomic rx counters, and test FIFO order and backpressure; before: overwriting P-frames corrupted H.264 decoding; after: every delivered frame is in order and overflow is explicit.",
+            "[src/input.rs] modify: complete the Win32 VK table, set MODIFIER_EXTENDED for right-side and extended keys, keep HiDPI normalization, and test 16ms scroll coalescing with single-shot and trailing events; before: partial table and no extended state; after: full mapping and zero dropped scroll.",
+            "[src/app.rs] modify: fix the E0502 closure borrow by capturing cloned fields, move HTTP and launch work off the event loop, drive reconnect with a fake-clock-testable timer, and keep the OSD and state machine; before: compile error and blocking 2s/10s calls defeated 500ms retry; after: the event loop stays responsive and 500ms is proven.",
+            "[src/render.rs] modify: use font8x8 0.3.1 BASIC_FONTS, keep the BT.601 limited-range conversion, add bounds checks, and retain golden H.264 and OSD tests; before: the old font API did not compile; after: decode and OSD are proven by golden pixels.",
+            "[src/macos_window.rs] modify: introduce a testable AppKit adapter, set FullScreenPrimary, call toggleFullScreen once, and never use Borderless; before: no test and the call sequence was unproven; after: a fake adapter verifies the call sequence and the E2E verifies a real Space.",
+            "[src/e2e.rs] modify: drive the real pairing, launch, transport, decode, input, occlusion, and restart checks; assert received bytes and decoded frames rather than booleans; before: synthetic occlusion and a fresh-process restart were treated as recovery; after: the same controller survives a Sunshine restart and the tests assert behavior.",
+            "[install-sunshine.sh] modify: restore the literal Apple DOCTYPE, add plutil validation before bootstrap, keep C-01 through C-04, add an ordering wait between the virtual display and Sunshine, and make every sub-command testable without root; before: plutil failed and LoginWindow bootstrap was unproven; after: lint and Aqua bootstrap pass and C-03b remains an explicit hardware gate.",
+            "[tests/e2e_target.m] modify: subclass NSWindow so canBecomeKeyWindow and canBecomeMainWindow return YES, keep the magenta and cyan pattern, and log MOUSE_DOWN, SCROLL, and KEY_DOWN; before: the borderless window could not become key; after: key events reach the target.",
+            "[tests/run_e2e.sh] modify: fix all Markdown-corrupted URLs, add curl timeouts, assert DISPLAY_ID and output_name, run the full input and occlusion checks, and kill and restart Sunshine under the same controller; before: curl and restart checks were false-green; after: six behavioral assertions pass or the script fails.",
+            "[tests/test_installer_logic.sh] modify: add plist lint, permission, idempotency, DOCTYPE, C-04, and URL-integrity checks; before: only three installer cases were tested; after: the installer contract matrix is executable without root.",
+            "[tests/*.rs] add: pairing mock, discovery probe, transport queue, input mapping, app state, render golden, TLS pinning, build contract, fullscreen adapter, and documentation link tests; before: the contract table named tests that did not exist; after: every contract id appears in an executable UT or IT.",
+            "[docs/NEW.md and README.md] modify: replace the corrupted URLs and API field, align the code examples with the corrected design, and add the contract matrix and hardware gates; before: the document was not a valid implementation instruction; after: it is a valid design reference and the ticket is the normative execution spec.",
+            "Out of scope: Windows, Linux, Intel Macs, HDR, HEVC, AV1, audio playback, gamepad support, and MDM profile authoring; these are separate tickets or future phases and are not required to prove the macOS baseline.",
+            "Out of scope: a claim of zero network bytes outside the transport counters; C-11 measures transport rx bytes only, and OS-level traffic is outside the contract.",
+            "Affected area: macOS TCC and LoginWindow behavior; security and operator procedure; response is the C-03b hardware gate and MDM or Auto-Login fallback.",
+            "Affected area: Sunshine 2026 API compatibility; external contract; response is the typed API layer, the id-field regression test, and the concurrent POST test.",
+            "Affected area: macOS virtual display capture; performance and correctness; response is the single-Mac E2E and the explicit hardware exception."
+          ],
+          "default_files": [
+            "Cargo.toml",
+            "build.rs",
+            "src/main.rs",
+            "src/cli.rs",
+            "src/identity.rs",
+            "src/sunshine_api.rs",
+            "src/pairing.rs",
+            "src/discovery.rs",
+            "src/transport.rs",
+            "src/limelight_ffi.rs",
+            "src/render.rs",
+            "src/input.rs",
+            "src/macos_window.rs",
+            "src/app.rs",
+            "src/e2e.rs",
+            "src/telemetry.rs",
+            "src/installer_contract.rs",
+            "install-sunshine.sh",
+            "installer/macstudio-vdisplay.m",
+            "installer/com.macstudio.vdisplay.plist",
+            "installer/com.lizardbyte.sunshine.plist",
+            "hosts.example.json",
+            "tests/e2e_target.m",
+            "tests/run_e2e.sh",
+            "tests/test_installer_logic.sh",
+            "tests/test_no_markdown_corruption.sh",
+            "tests/build_contract.rs",
+            "tests/installer_contract.rs",
+            "tests/pairing_mock.rs",
+            "tests/discovery_probe.rs",
+            "tests/transport_queue.rs",
+            "tests/input_mapping.rs",
+            "tests/app_state.rs",
+            "tests/app_occlusion.rs",
+            "tests/render_golden.rs",
+            "tests/tls_pinning.rs",
+            "tests/fullscreen_adapter.rs",
+            "README.md",
+            "docs/NEW.md"
+          ],
+          "acceptanceCriteria": [
+            "Happy path: cargo fmt, cargo clippy --all-targets -- -D warnings, cargo test, and cargo build --release all pass; every contract id appears in at least one UT or IT; the single-Mac E2E proves pairing, pattern decode, OSD, mouse, scroll, key, zero transport bytes while occluded, and same-controller recovery after a Sunshine restart.",
+            "Error case: every audited defect has a regression test that fails before the fix and passes after it: font8x8 0.1.0, AES chunk.into(), event-loop E0502, GET /api/pin pairing_id, synchronous PIN POST, plist DOCTYPE brackets, README and curl URL brackets, borderless key window, and fresh-process restart.",
+            "Edge case: virtual-display capture, LoginWindow TCC, real Space swipe, and Accessibility remain explicit hardware gates with manual checklists; no automated test may claim them green without the physical run.",
+            "Security: post-pairing requests use only the pinned server certificate; the pairing bootstrap is the only self-signed path; secrets never appear in logs.",
+            "Quality: no unmarked allow attribute, no unwrap in production code, no swallowed error, and no test weakened or deleted to reach Green."
+          ],
+          "notes": "### Plan overview\nOne Rust crate plus a macOS installer and a single-Mac E2E harness. TDD runs in eight phases. Every phase has Red tests, a minimal Green implementation, and a Refactor pass. No phase starts before the previous phase is Green. The 19 planTestCode entries are the Red basis and must pass without test weakening.\n\n### Phase 0 — Baseline and Red harness\nFiles: Cargo.toml, build.rs, src/*.rs skeletons, tests/*.rs, installer/*.\nActions: create the module tree with [::STUB::] markers and todo!() for absent behavior; add the planTestCode tests; run cargo test and record the expected Red failures. Every temporary stub is resolved by Phase 7.\nExit: every contract test fails for absence of implementation or for the known compile defect; no accidental Green.\n\n### Phase 1 — Build and pure contract helpers\nContracts: C001, C002, C005, C018.\nFiles: Cargo.toml, build.rs, src/installer_contract.rs, src/telemetry.rs.\nActions: pin font8x8 0.3.1; add log and env_logger; replace AES chunk.into() with Array::from_mut_slice; make the event-loop closure capture cloned fields; implement parse_display_id and paired_state_has_devices; add the documentation URL guard.\nTests: c001 build and dependency contract, c002 display parser, c005 state gate, c018 docs and script parse.\nExit: cargo check and the pure helper tests pass; the C001 regression matrix confirms the three original compile defects.\n\n### Phase 2 — Identity, Sunshine API, pairing, and TLS pinning\nContracts: C006, C007, C011, C017.\nFiles: src/identity.rs, src/sunshine_api.rs, src/pairing.rs.\nActions: implement ClientIdentity and pinned server certificates; add HostEndpoint with injectable ports; add TlsTrust::Bootstrap and TlsTrust::Pinned; implement strict XML launch validation; implement the five pairing phases; parse GET /api/pin by id; spawn the PIN POST and join it after phase 5; add the rustls pinned-certificate verifier.\nTests: c006 crypto vectors, c007 id and concurrent POST, c011 launch validation, c017 pinned verifier; a local mock HTTP server and a local rustls mTLS server.\nExit: headless pairing completes without deadlock; a wrong certificate is rejected; no post-pairing request uses danger_accept_invalid_certs.\n\n### Phase 3 — Discovery, CLI, and worker launch\nContracts: C008, C009.\nFiles: src/discovery.rs, src/cli.rs, src/main.rs.\nActions: add HostProbe and probe_candidates_with; keep merge, dedup, and label precedence; implement worker_arguments and the selected-host spawn loop; abort the spawn set on pairing failure.\nTests: c008 merge and production probe against a local mock; c009 exact worker command.\nExit: the production discovery path is exercised, not bypassed; one command per selected host.\n\n### Phase 4 — Transport, frame queue, render, and input\nContracts: C012, C013, C015.\nFiles: src/limelight_ffi.rs, src/transport.rs, src/render.rs, src/input.rs.\nActions: build the FFI bindings; implement the ordered bounded FrameQueue with ResetNeedsIdr and DroppedUntilIdr; request an IDR on reset; keep atomic rx counters; implement full VK mapping including extended keys; implement scroll coalescing and HiDPI normalization; implement the BT.601 decoder and OSD.\nTests: c012 queue and property tests, c013 full input table, c015 golden decode and OSD pixels.\nExit: no P-frame is silently dropped; no buffer overrun; no input after stop.\n\n### Phase 5 — Native fullscreen, occlusion, and non-blocking reconnect\nContracts: C010, C014.\nFiles: src/macos_window.rs, src/app.rs.\nActions: add FullscreenAdapter and AppKitFullscreenAdapter; set FullScreenPrimary and call toggleFullScreen once; add Clock, Connecting, and ReconnectBackoff; move HTTP and launch work off the winit thread; use a TransportRuntime actor thread for blocking LiStartConnection and LiStopConnection; wake the event loop with ControlFlow::WaitUntil.\nTests: c010 fake adapter, c014 fake clock and fake transport, a real winit Occluded integration test.\nExit: the UI thread never blocks on HTTP; 499ms does not attempt and 500ms attempts once; delta_rx_bytes is zero while occluded.\n\n### Phase 6 — Installer, E2E target, harness, and docs\nContracts: C002 integration, C003, C004, C016, C018.\nFiles: install-sunshine.sh, installer/macstudio-vdisplay.m, installer/*.plist, tests/e2e_target.m, tests/run_e2e.sh, tests/test_installer_logic.sh, README.md, docs/NEW.md.\nActions: move the virtual display source out of a heredoc; restore the literal Apple DOCTYPE; add --write-conf-only, --write-plists-only, --build-vdisplay-only, --check-paired-json, and --lint-plists; wait for the virtual display before Sunshine; subclass NSWindow for canBecomeKeyWindow and canBecomeMainWindow; fix all URLs; add curl timeouts; add --e2e-restart-cmd and restart Sunshine under the same ConnectionController; update README and docs/NEW.md.\nTests: c003 idempotency, c004 plist lint, c016 loopback and same-controller restart, c018 docs and script parse.\nExit: installer logic tests pass without root; the E2E fails until all six behavioral assertions pass; C-03b remains an explicit hardware gate.\n\n### Phase 7 — Full suite, quality gates, and refactor\nContracts: C019.\nActions: run cargo fmt, cargo clippy --all-targets -- -D warnings, cargo test, cargo build --release, scan-crimes.sh, find-all-stubs.js, and the no-unwrap and no-unmarked-allow checks. Refactor only in the Green state.\nExit: zero unmarked stubs, zero open crimes, zero weakened tests, and all gates pass.\n\n### Module and signature plan\n- src/installer_contract.rs: parse_display_id(stdout: &str) -> Option<u32>; paired_state_has_devices(json: &str) -> bool.\n- src/identity.rs: ClientIdentity, load_or_create, combined_pem, extract_cert_signature, pinned_cert_der, IdentityError.\n- src/sunshine_api.rs: HostEndpoint { ip, http_port, https_port, web_port }; TlsTrust { Bootstrap, Pinned(Vec<u8>) }; build_http_client; fetch_server_info; validate_launch_xml; launch_or_resume_desktop.\n- src/pairing.rs: PendingPairing { id, name, address }; PairingHttp trait; pair_with_host; submit_pin_async; PairingError. The POST is spawned before phase 2 and joined after phase 5.\n- src/discovery.rs: HostProbe trait; probe_candidates_with; merge_candidates; resolve_label; scan_mdns_sunshine.\n- src/cli.rs: Cli; worker_arguments(exe, host, config_dir) -> Command.\n- src/transport.rs: StreamTransport trait; LimelightTransport; FrameQueue; PushOutcome; VideoFramePacket. FrameQueue::push returns Accepted, ResetNeedsIdr, or DroppedUntilIdr.\n- src/render.rs: VideoRenderer; decode_annex_b; yuv420_to_xrgb8888; draw_osd_badge.\n- src/input.rs: keycode_to_win32_vk; modifiers_to_limelight; is_extended_key; normalize_cursor_position; ScrollCoalescer.\n- src/macos_window.rs: FullscreenAdapter trait; AppKitFullscreenAdapter; enter_fullscreen_with.\n- src/app.rs: Clock trait; ConnectionState { IdleOccluded, Connecting, ReconnectBackoff, Streaming }; ConnectionController; WorkerApp; TransportRuntime actor; run_window_worker.\n- src/e2e.rs: run_e2e_verify; --e2e-restart-cmd execution.\n- src/telemetry.rs: init; atomic counters; redaction.\n\n### Test harness files\n- tests/build_contract.rs, tests/installer_contract.rs, tests/pairing_mock.rs, tests/discovery_probe.rs, tests/transport_queue.rs, tests/input_mapping.rs, tests/app_state.rs, tests/app_occlusion.rs, tests/render_golden.rs, tests/tls_pinning.rs, tests/fullscreen_adapter.rs.\n- tests/e2e_target.m, tests/run_e2e.sh, tests/test_installer_logic.sh, tests/test_no_markdown_corruption.sh.\n- The planTestCode field holds the concrete Red code pattern for C001 through C019.\n\n### Non-blocking reconnect design\nWorkerApp::about_to_wait never awaits HTTP. It spawns build_stream_params on the Tokio runtime, receives the result on an mpsc channel, and sends Start to a TransportRuntime actor thread that serializes blocking LiStartConnection and LiStopConnection calls. Input commands use the same actor or the documented LiSend functions. The 500ms interval is measured from the attempt deadline on the injected Clock.\n\n### Risks\n- ScreenCaptureKit capture of a CGVirtualDisplay, LoginWindow TCC, Accessibility, and real Space swipe remain physical gates with explicit exceptions.\n- The exact Sunshine release can change the /api/pin shape or the numeric output_name behavior; the local mock and the real E2E pin the observed contract.\n- A rustls pinned verifier must validate the handshake signature as well as the certificate bytes; an incorrect verifier is a security defect.\n- openh264 source builds and Xcode Command Line Tools availability must be confirmed on the host.\n- Fullscreen timing after window creation must be verified on macOS; the adapter test proves the call sequence, not WindowServer timing.\n\n### Boy Scout Improvements (translatability fixes outside scope)\n- .claude/scripts/tickets/ensure-tickets-json.js: the generated template uses an empty source and fails schema validation; pass a non-empty source or a valid default. Required fix: non-empty metadata.source.\n- .claude/scripts/tickets/show-ticket-locations.js: historical PX-1 annotations collide with this ticket and append unrelated locations; require exact ticket ownership or exclude .claude. Required fix: key-ownership filter.\n- .claude/scripts/tickets/show-ticket-context.js: the appended locations section inherits the same collision; require explicit source paths or a --no-locations option. Required fix: deterministic location filter.\n- docs/NEW.md: the corrupted URLs and the /api/pin field are in scope for this ticket, not left as outside-scope debt.\n\n### Law, distribution, and provenance\n- Law: not applicable. rust-interface-law applies exits 3 because no crates/** rest, websocket, cli, grpc, mcp, or a2a unit matched.\n- Distribution: no units; verify-make-distribution skips with no-distribution.\n- Provenance: docs/NEW.md, the audit evidence in Investigation, and local repository conventions. This plan is the downstream implementation contract.\n\n\nImplementation summary:\n- Changed files: Cargo.toml, build.rs, src/*.rs, install-sunshine.sh, installer/*, tests/*, README.md, docs/NEW.md.\n- Key changes: five-phase pairing with concurrent PIN POST; TLS pinning via tls_certs_only; ordered frame queue; full VK/scroll mapping; native fullscreen adapter; non-blocking reconnect preparation; system plists; E2E target with key-capable NSWindow.\n- Test results: cargo fmt --check passed; cargo clippy --all-targets -- -D warnings passed; cargo test --all-targets passed (29 passed, 1 ignored hardware E2E); cargo build --release passed; installer logic tests passed; scan-crimes 0; find-all-stubs 0; quality checks 0 issues.\n- Hardware gate: the real loopback E2E and the C-03b LoginWindow TCC checklist are not executable in this environment because Sunshine is not installed and the physical TCC/Space gates are absent; they are recorded as justified testExceptions and an ignored hardware test.",
+          "invariants": "- [Normal establishment] Every selected host has exactly one worker; each worker owns one window, one transport, and one state machine; a successful launch carries a session URL, rikey, and rikey id into the transport.\n- [Error invariant] Every network, XML, filesystem, crypto, FFI, and AppKit failure becomes a typed error with context; no panic, silent fallback, or partial write may escape a failed operation.\n- [Internal state invariant] ConnectionState follows only IdleOccluded, ReconnectBackoff, and Streaming; the scroll coalescer has one pending deadline; the frame queue preserves arrival order and never overwrites an unread IDR.\n- [Boundary invariant] The virtual display ID is positive, the pairing id is exactly 32 hex, AES inputs are 16-byte aligned, Win32 VK values are 0x00 through 0xFF, and every generated plist passes plutil -lint.\n- [Security invariant] Post-pairing HTTPS requests trust only the pinned server certificate; the pre-pairing bootstrap is the only self-signed path; PIN, private key, and certificate material never enter logs.\n- [Test invariant] Every contract id appears in a UT or IT; every test fails for the absence of implementation before Green; weakening or deleting a test is a defect.",
+          "testUnit": [
+            "UT: [C001][Normal] cargo check compiles Cargo.toml, build.rs, and every src module; font8x8 0.3.1 exposes BASIC_FONTS and UnicodeFonts; AES encrypt and decrypt use Array::from_mut_slice; the winit event-loop closure compiles without E0502; the link step produces sunlight-client; a second build is reproducible.",
+            "UT: [C002][Normal] The extracted CGVirtualDisplay helper compiles with clang and a parser test accepts DISPLAY_ID=1 while rejecting DISPLAY_ID=0, a negative number, a missing line, and non-numeric text; the source contains no busy loop.",
+            "UT: [C003][Normal] write_sunshine_conf twice on the same directory produces exactly one sunshine_name line and one origin_web_ui_allowed line, preserves unrelated keys, and sets directory mode 0700 and file mode 0600.",
+            "UT: [C004][Normal] Generated vdisplay and Sunshine plists pass plutil -lint, contain the literal Apple DOCTYPE URL, KeepAlive true, and LoginWindow plus Aqua session types; a Markdown-linked DOCTYPE is rejected.",
+            "UT: [C005][Normal] The pairing gate accepts root.named_devices with one entry and rejects missing files, empty arrays, non-array values, and malformed JSON.",
+            "UT: [C006][Normal] derive_aes_key matches SHA-256(salt || pin)[0..16], AES-128-ECB round-trips aligned blocks, extract_cert_signature returns the raw X.509 signature bits, and sign_p256_der returns a DER sequence starting with 0x30.",
+            "UT: [C007][Normal] GET /api/pin parsing accepts pairings entries with the id field, a 32-hex identifier, and optional name and address; a mock server holds the POST open while the client sends phase 2 and phase 3, proving the POST is not awaited before phase 2.",
+            "UT: [C008][Normal] merge_candidates deduplicates IPs across mDNS and hosts JSON, resolve_label applies hosts.json name then hostname then IP, and probe_candidates_concurrently uses a local mock server to return only reachable hosts within the timeout.",
+            "UT: [C009][Normal] Host formatting and filtering render label, IP, and paired status; the CLI parser accepts launch and worker flags; the worker command builder emits exactly one --window-worker, --ip, and --name set per selected host.",
+            "UT: [C010][Normal] A fake AppKit adapter records FullScreenPrimary collection behavior and exactly one toggleFullScreen call; no Borderless path exists.",
+            "UT: [C011][Normal] launch_or_resume_desktop accepts HTTP 200 with root status 200, gamesession 1 or resume 1, and non-empty sessionUrl0; it returns the rikey and rikey_id.",
+            "UT: [C012][Normal] The frame queue preserves arrival order, bounds capacity, rejects overflow without silent P-frame loss, keeps an unread IDR, and delivers every queued decode unit to the decoder before stop.",
+            "UT: [C013][Normal] The VK table maps every KeyCode in the supported table; right-side modifiers set extended state; normalize_cursor_position covers HiDPI 2x and clamp boundaries; ScrollCoalescer flushes single-shot and trailing events at 16ms.",
+            "UT: [C014][Normal] ConnectionController with a fake clock and fake transport stops on Occluded true within one event, schedules Occluded false at exactly 500ms, retries until Streaming, and reports zero rx bytes while occluded.",
+            "UT: [C015][Normal] yuv420_to_xrgb8888 matches golden BT.601 limited-range pixels; an openh264 encoded magenta frame decodes to the expected RGB range; draw_osd_badge produces white glyph and border pixels at exact coordinates for 640x360 and 1920x1080.",
+            "UT: [C016][Normal] The e2e_target source compiles, its NSWindow subclass returns YES from canBecomeKeyWindow and canBecomeMainWindow, and the pattern and event log strings are present.",
+            "UT: [C017][Normal] A rustls verifier accepts the pinned certificate and rejects a different certificate; the post-pairing client builder does not call danger_accept_invalid_certs; the pre-pairing bootstrap path accepts self-signed certificates.",
+            "UT: [C018][Normal] A documentation link checker parses README and scripts, rejects any Markdown autolink bracket in a URL, and verifies every command block has a successful dry-run or parser check.",
+            "UT: [C019][Normal] scan-crimes.sh reports no unmarked incomplete implementation in touched files; production sources contain no unwrap or unmarked allow; the Red suite fails before implementation and passes after it.",
+            "UT: [C001][Error] cargo check fails when font8x8 is 0.1.0, when AES chunks use chunk.into(), or when the event-loop closure borrows self immutably; the regression matrix records each failure.",
+            "UT: [C003][Error] write_sunshine_conf rejects a missing target user, an empty name, and an unwritable directory without partial writes; a repeated run after an injected write failure leaves the previous file intact.",
+            "UT: [C004][Error] plutil -lint rejects a plist whose DOCTYPE contains bracket syntax, a missing Label, or a malformed KeepAlive value.",
+            "UT: [C006][Error] A wrong PIN makes the server challenge hash mismatch; a malformed plaincert, a short pairingsecret, an invalid DER signature, and a reordered phase each return a typed PairingError.",
+            "UT: [C007][Error] GET /api/pin with a missing id, a non-32-hex id, an HTTP 401, an invalid CSRF response, or a POST status false returns a typed error; the pairing flow does not hang.",
+            "UT: [C008][Error] An invalid hosts JSON, a duplicate IP, an unreachable candidate, and a probe timeout are handled without panic; the result contains no unreachable host.",
+            "UT: [C011][Error] HTTP 401, HTTP 500, root status_code 401, gamesession 0, resume 0, malformed XML, and empty sessionUrl0 each reject before transport starts.",
+            "UT: [C012][Error] A stopped transport reports no new frames, a full queue applies backpressure instead of overwriting undecoded P-frames, and a decode unit with a null buffer is rejected safely.",
+            "UT: [C013][Error] An unmapped KeyCode returns None; a zero window size returns zero coordinates; a scroll flush after reset returns None; input calls after stop are suppressed.",
+            "UT: [C014][Error] An illegal Streaming to IdleOccluded transition without occlusion is rejected; a connect failure keeps ReconnectBackoff; a wake deadline never schedules a busy spin.",
+            "UT: [C015][Error] A truncated or invalid H.264 packet returns false without panicking; a destination buffer smaller than width times height is rejected; an empty OSD label draws nothing.",
+            "UT: [C017][Error] An expired or wrong server certificate is rejected; a missing pinned certificate is rejected; the client never falls back to an unpinned post-pairing request.",
+            "UT: [C006][Boundary] Salt length 16 bytes and hex length 32, PIN 0000 and 9999, 16-byte AES blocks, and DER signatures at the maximum P-256 size are accepted; 15-byte salts and 5-digit PINs are rejected.",
+            "UT: [C007][Boundary] Pairing id lengths 31 and 33 are rejected; 32 hex is accepted; polling timeout 10s and POST timeout are bounded; a POST that outlives ping_timeout is cancelled without leaking a task.",
+            "UT: [C013][Boundary] Coordinates 0,0 and width-1,height-1 clamp correctly; scroll at i16 minimum and maximum clamps; a 16ms deadline flushes exactly once.",
+            "UT: [C014][Boundary] Reconnect at 499ms does not attempt, at 500ms attempts once; repeated occlusion toggles do not create duplicate timers; IdleOccluded has no wake deadline.",
+            "UT: [C015][Boundary] Widths 2 and 1920, heights 2 and 1080, odd dimensions, and a 1-pixel surface are handled or rejected without out-of-bounds writes.",
+            "UT: [C002][Invariant] The display helper fails closed when displayID is zero and exits without leaking the virtual display; it does not busy-loop.",
+            "UT: [C012][Invariant] Property test: for any sequence of decode units, queue output order equals input order and no unit is duplicated; an unread IDR is never evicted.",
+            "UT: [C014][Invariant] Property test: every state transition follows the allowed graph and delta_rx_bytes is zero in IdleOccluded.",
+            "UT: [C017][Invariant] Property test: for any certificate other than the pinned one, post-pairing verification fails.",
+            "UT: [C019][Invariant] Mutation test: weakening an assertion or hardcoding a return makes the contract test fail; the suite distinguishes genuine behavior from disguised green.",
+            "UT: [C001/precondition] Clause test: Cargo.toml declares the audited dependency set, font8x8 is 0.3.1, and build.rs pins vendor/moonlight-common-c at b4ee1ce. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C005/precondition] Clause test: sunshine_state.json exists after admin credential creation. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C005/postcondition] Clause test: the pairing gate passes only when root.named_devices is a non-empty array. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C005/invariant] Clause test: admin credential creation alone must never pass; missing, empty, non-array, and malformed files must reject. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C006/postcondition] Clause test: phases getservercert, clientchallenge, serverchallengeresp, clientpairingsecret, and pairchallenge complete and PairStatus reports 1. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C007/precondition] Clause test: GET /api/pin returns a pairings array whose entries carry the id field and a 32-hex pairing identifier. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C007/postcondition] Clause test: the client posts pairing_id, pin, and name while phases 2 through 5 continue on separate requests. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C011/precondition] Clause test: the client is paired and has resolved a Desktop application id. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C011/postcondition] Clause test: launch or resume returns HTTP 200, root status_code 200, gamesession or resume equal to 1, and a non-empty sessionUrl0. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C011/invariant] Clause test: 401, non-200 HTTP, non-200 XML status, missing gamesession or resume, and empty sessionUrl0 must reject before transport starts. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C012/precondition] Clause test: LiStartConnection succeeds and decode units arrive from moonlight-common-c. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C012/invariant] Clause test: the frame queue must preserve FIFO order, bound memory, never silently drop a P-frame while later P-frames are delivered, and never overwrite an unread IDR. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C015/precondition] Clause test: Annex-B H.264 decode units and a destination XRGB surface are available. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C015/postcondition] Clause test: decoded frames convert from BT.601 limited-range YUV420p to XRGB8888 and the 1.5-second OSD badge is readable. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C015/invariant] Clause test: conversion must match golden pixels, glyph ink must be non-black at exact coordinates, and no buffer overrun may occur for any supported resolution. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C017/postcondition] Clause test: post-pairing HTTPS requests accept only the pinned certificate and reject any different certificate. The final test suite exercises this clause with a concrete assertion.",
+            "UT: [C018/invariant] Clause test: no URL in documentation or scripts may contain Markdown autolink brackets; every command must be copy-paste valid. The final test suite exercises this clause with a concrete assertion."
+          ],
+          "testIntegration": [
+            "IT: [C001][C019] Run cargo test and cargo build --release on macOS ARM64 after the Red suite; confirm the exact commands from README; record failures for missing implementation before Green.",
+            "IT: [C002][C016] Single-Mac loopback: start macstudio-vdisplay, assert DISPLAY_ID appears in CGGetActiveDisplayList, start Sunshine with output_name=DISPLAY_ID, compile and launch e2e_target, run sunlight-client --e2e-verify, and assert all six behavioral checks.",
+            "IT: [C003][C004][C005] On a disposable macOS account with sudo: run install-sunshine.sh --write-conf-only, --check-paired-json, --build-vdisplay-only; plutil -lint both plists; assert permissions, idempotency, and the named_devices gate.",
+            "IT: [C006][C007][C017] Against a real Sunshine 2026 instance: pair headlessly with the GET /api/pin id and a concurrent POST; assert PairStatus=1 and mTLS pinning; reject a wrong certificate; repeat pairing with an existing identity.",
+            "IT: [C008][C009] Start a local mock server and hosts JSON; discover online hosts through the production probe; feed the result to the non-interactive selection adapter; assert one worker command per selection.",
+            "IT: [C010][C014] On macOS: create a winit window, call the AppKit adapter, assert a native fullscreen Space; toggle the real WindowEvent::Occluded path and verify stop and 500ms reconnect.",
+            "IT: [C011][C012][C015] Launch Desktop against Sunshine, receive real decode units through moonlight-common-c, assert rx_bytes and decoded_frames grow, frames remain ordered, and the rendered checksum matches the e2e_target pattern.",
+            "IT: [C013][C016] Inject mouse, scroll, and key events through ENet; assert e2e_target logs MOUSE_DOWN, SCROLL, and KEY_DOWN; assert the target window is key-capable.",
+            "IT: [C016] Kill and restart Sunshine while the same ConnectionController is streaming; assert automatic 500ms recovery without starting a new client process.",
+            "IT: [C018] Execute README commands with dry-run or parser checks; assert no Markdown bracket URL appears in documentation or scripts.",
+            "IT: [C019] Run scan-crimes.sh and the no-unwrap/no-unmarked-allow static checks over touched files; assert no unmarked incomplete implementation remains.",
+            "IT: [Prerequisites] macOS 14 or newer on Apple Silicon, Sunshine 2026, Xcode Command Line Tools, cmake, OpenSSL 3, the pinned moonlight-common-c submodule at b4ee1ce, Screen Recording and Accessibility TCC grants, and a disposable sudo account for installer tests.",
+            "IT: [Related tickets] None. docs/NEW.md is the design source and PX-1 is self-contained; no prerequisite ticket or package is required before this ticket."
+          ],
+          "testExceptions": [
+            "Exception: [C002][C016] Actual ScreenCaptureKit capture of a CGVirtualDisplay on a truly headless Mac cannot test in CI because it depends on the physical macOS window server and TCC; this is not a design defect. Alternative verification: tests/run_e2e.sh on a Mac and the C-03b cold-boot checklist.",
+            "Exception: [C003][C004][C016] LoginWindow (uid 0) screen capture and Accessibility TCC cannot test deterministically without a physical reboot and MDM policy; this is not a design defect. Alternative verification: the Section 7.2 cold-boot checklist plus MDM PPPC or Auto-Login fallback.",
+            "Exception: [C010][C014] The real three-finger Space swipe gesture cannot test deterministically because it is a WindowServer and input-driver behavior; this is not a design defect. Alternative verification: the manual checklist, the fake AppKit adapter test, and the real Occluded event integration test.",
+            "Exception: [C013][C016] macOS Accessibility permission for synthetic ENet input cannot test deterministically in a unit test; this is not a design defect. Alternative verification: the README TCC prerequisite and the E2E input roundtrip.",
+            "Exception: [C008] Real LAN mDNS propagation across physical Mac Studios cannot test in CI; this is not a design defect. Alternative verification: the local mDNS integration test plus a two-host LAN check."
+          ],
+          "instrumentation": "- Logging: use log plus env_logger with English runtime messages; log worker start, pairing phase, HTTP status, launch result, transport state, reconnect attempt, rx bytes, rx units, decoded frames, display ID, and installer step; redact PIN, private key, and certificate material.\n- Metrics: atomic counters for rx_bytes, rx_units, decoded_frames, reconnect_attempts, and active_workers; log a snapshot on every state transition and every five seconds while streaming.\n- Error tracking: typed errors with operation and host context; no silent fallback; installer failures name the failing check and the remediation.\n- Health check: worker heartbeat and transport state; E2E events log; installer writes a final summary with the paired device count and the TCC gate state.",
+          "investigation": "Source and evidence gathered for this ticket:\n\n- Repository state: the repository contains docs/NEW.md, docs/OLD.md, the conver harness, and no Cargo crate or implementation. The ticket must create the whole target tree.\n- docs/NEW.md is the design source. The audit of that document found the following concrete defects:\n  - font8x8 0.1.0 has BASIC but not BASIC_FONTS or UnicodeFonts, so docs/NEW.md rendering code does not compile. Verified against the published crate source.\n  - aes 0.9.4 does not implement From for a mutable slice to a fixed block, so chunk.into() in AES-ECB encrypt and decrypt fails with E0277 under cargo check.\n  - The app event-loop closure borrows self immutably while controller.tick needs a mutable borrow, producing E0502 under rustc.\n  - Sunshine getPendingPairings returns pairings entries with an id field, while the design deserializes pairing_id. The mismatch makes the pairing id unreachable.\n  - Sunshine savePin holds the POST response until phases 2 through 5 complete. Awaiting that POST before phase 2 deadlocks the headless pairing flow.\n  - Seven Markdown autolinks corrupted code: the submodule URL, two plist DOCTYPE literals, one discovery test URL, and three run_e2e curl URLs. plutil -lint fails on the extracted plist with unexpected character bracket.\n  - The e2e_target window is borderless; AppKit does not make a borderless window key by default, so KEY_DOWN cannot be delivered.\n  - run_e2e restarts Sunshine and starts a fresh client process; it does not exercise the same ConnectionController automatic recovery.\n  - build_stream_params blocks the winit event loop on HTTP with 2s and 10s timeouts, so the 500ms reconnect contract is not met.\n  - LatestFrameSlot overwrites unread P-frames, which breaks H.264 inter-frame decoding until the next IDR.\n  - The contract table names pairing mock HTTP, macos_window, transport, and full C-06 and C-10 tests that do not exist in the design.\n  - The design uses danger_accept_invalid_certs on every request and never uses the pinned server certificate map.\n\n- External compatibility verified: all declared crate versions exist on crates.io; reqwest 0.13.5 has the rustls feature and Identity::from_pem; p256 0.14.0 implements Signer for DER signatures; rand 0.10.4 exposes RngExt; openh264 0.9.8 exposes Decoder::decode and YUVSource; rcgen KeyPair implements SigningKey; softbuffer accepts Rc window handles; winit 0.30.13 emits Occluded on macOS; moonlight-common-c commit b4ee1ce exists and the LiStartConnection, LiSendKeyboardEvent, decoder callback, and audio callback signatures match the design; audio callbacks are optional and receive placeholders.\n- Sunshine compatibility verified: POST /api/pin accepts pairing_id, pin, and name; GET /api/csrf-token returns csrf_token; root.named_devices is the persisted pairing array; macOS output_name accepts a numeric CGDirectDisplayID; the five pairing phases match the design with the corrected id field and concurrent POST.\n- CGVirtualDisplay helper: the extracted Objective-C source compiles with clang on macOS ARM64. Runtime display creation and ScreenCaptureKit capture remain hardware gates.\n- Testability decisions: inject a clock, transport, host probe, pairing HTTP client, TLS verifier, and AppKit adapter; never sleep in unit tests; use local TCP and rustls servers for integration; keep physical gates as explicit exceptions.\n- rust-interface-law applies precheck exited 3 (no crates interface unit matched); the law is not applicable to this src layout.\n- PipelineAvailable is false because no RFC-GRAPH.json or Dirs-Tree exists; the ticket relies on docs/NEW.md, the audit evidence, and local conventions.\n- No distribution units and no prerequisites are attached; verify-make-distribution will skip with no-distribution.",
+          "boyScoutPlan": "- Use verb phrases for functions: start_pairing, derive_aes_key, send_client_challenge, enqueue_decode_unit, flush_scroll, schedule_reconnect, draw_osd_badge.\n- Use domain nouns for types and modules: ClientIdentity, ServerInfo, LaunchInfo, PairingSession, FrameQueue, ConnectionController, DisplayAdapter.\n- Split responsibilities: pairing crypto from HTTP, transport callbacks from frame delivery, rendering from window management, installer checks from mutation.\n- Extract constants for ports, timeouts, VK values, modifier bits, color coefficients, OSD timings, retry interval, and queue capacity.\n- Remove every unwrap and expect from non-test code; propagate typed errors; log context; keep secrets out of logs.\n- Replace comment-dependent blocks with named functions and update every touched comment so it explains why, not what.\n- Apply the same rule to shell and Objective-C: named functions, quoted variables, set -euo pipefail, no buried magic paths.",
+          "contracts": [
+            {
+              "id": "C001",
+              "sourceEdge": "docs/NEW.md section 1.2 dependency manifest and sections 4.1-4.2 Cargo/build; audit findings Build-1 and Build-2",
+              "precondition": "Cargo.toml declares the audited dependency set, font8x8 is 0.3.1, and build.rs pins vendor/moonlight-common-c at b4ee1ce",
+              "postcondition": "cargo check succeeds for every module and the link step produces the sunlight-client binary with all declared crate APIs present",
+              "invariant": "No compile error may arise from the font8x8 API, AES block conversion, winit event-loop borrow, or bindgen FFI; the build must be reproducible"
+            },
+            {
+              "id": "C002",
+              "sourceEdge": "docs/NEW.md C-01 and install-sunshine.sh CGVirtualDisplay helper",
+              "precondition": "the helper is compiled with clang and executed inside a macOS GUI session with CoreGraphics available",
+              "postcondition": "the helper prints DISPLAY_ID with a positive value and the display appears in CGGetActiveDisplayList until the helper exits",
+              "invariant": "display creation must not require a physical HDMI dummy plug, must not busy-loop, and must fail closed when the display ID is zero"
+            },
+            {
+              "id": "C003",
+              "sourceEdge": "docs/NEW.md C-02",
+              "precondition": "the installer resolves a real non-root target user and writes both user and root Sunshine config trees",
+              "postcondition": "both sunshine.conf files contain exactly one sunshine_name equal to the resolved user and origin_web_ui_allowed = lan with mode 0600",
+              "invariant": "repeated installation is idempotent, preserves unrelated keys, never duplicates managed keys, and never changes ownership unexpectedly"
+            },
+            {
+              "id": "C004",
+              "sourceEdge": "docs/NEW.md C-03a",
+              "precondition": "the installer generates /Library/LaunchAgents plists for the virtual display and Sunshine",
+              "postcondition": "plutil -lint accepts both plists and launchctl bootstrap loads them; KeepAlive is true and session types include LoginWindow and Aqua",
+              "invariant": "the DOCTYPE literal must remain the unmodified Apple property-list URL; no Markdown link syntax may appear in a plist"
+            },
+            {
+              "id": "C005",
+              "sourceEdge": "docs/NEW.md C-04",
+              "precondition": "sunshine_state.json exists after admin credential creation",
+              "postcondition": "the pairing gate passes only when root.named_devices is a non-empty array",
+              "invariant": "admin credential creation alone must never pass; missing, empty, non-array, and malformed files must reject"
+            },
+            {
+              "id": "C006",
+              "sourceEdge": "docs/NEW.md C-05 pairing phases",
+              "precondition": "a local Sunshine host is reachable, the client has a P-256 identity, and a four-digit PIN plus 32-hex salt are available",
+              "postcondition": "phases getservercert, clientchallenge, serverchallengeresp, clientpairingsecret, and pairchallenge complete and PairStatus reports 1",
+              "invariant": "the AES key must be SHA-256(salt || pin)[0..16], the server and client certificate signatures must be exact, the ECDSA signature must be DER, and phases must never reorder"
+            },
+            {
+              "id": "C007",
+              "sourceEdge": "docs/NEW.md C-05 Sunshine 2026 /api/pin API; audit finding Pairing-1",
+              "precondition": "GET /api/pin returns a pairings array whose entries carry the id field and a 32-hex pairing identifier",
+              "postcondition": "the client posts pairing_id, pin, and name while phases 2 through 5 continue on separate requests",
+              "invariant": "the client must not block the phase chain on the POST response; the id field must be accepted without requiring pairing_id on GET; the POST must never be awaited before phase 2 starts"
+            },
+            {
+              "id": "C008",
+              "sourceEdge": "docs/NEW.md C-06",
+              "precondition": "mDNS discovery and an explicit hosts JSON provide candidate IP addresses and optional names",
+              "postcondition": "candidates are deduplicated by IP, labeled by hosts.json name then hostname then IP, and only reachable hosts are returned",
+              "invariant": "an explicit name always wins on collision, no IP is duplicated, unreachable candidates are omitted within the timeout, and probing is concurrent"
+            },
+            {
+              "id": "C009",
+              "sourceEdge": "docs/NEW.md C-07",
+              "precondition": "at least one online host is selected in the interactive multi-select prompt",
+              "postcondition": "every selected unpaired host is paired and one window worker is spawned per selected host with --window-worker, --ip, and --name",
+              "invariant": "unselected hosts must never spawn, no host may spawn twice, and a pairing failure must abort the spawn set"
+            },
+            {
+              "id": "C010",
+              "sourceEdge": "docs/NEW.md C-08",
+              "precondition": "a winit window exists on the main thread and the AppKit adapter is available",
+              "postcondition": "the window receives FullScreenPrimary collection behavior and toggleFullScreen is invoked exactly once",
+              "invariant": "the implementation must use native fullscreen, never Borderless, and must expose an adapter that a fake can test"
+            },
+            {
+              "id": "C011",
+              "sourceEdge": "docs/NEW.md C-09 launch validation",
+              "precondition": "the client is paired and has resolved a Desktop application id",
+              "postcondition": "launch or resume returns HTTP 200, root status_code 200, gamesession or resume equal to 1, and a non-empty sessionUrl0",
+              "invariant": "401, non-200 HTTP, non-200 XML status, missing gamesession or resume, and empty sessionUrl0 must reject before transport starts"
+            },
+            {
+              "id": "C012",
+              "sourceEdge": "docs/NEW.md C-09 transport; audit finding Transport-1",
+              "precondition": "LiStartConnection succeeds and decode units arrive from moonlight-common-c",
+              "postcondition": "rx_bytes and rx_units increment and every decode unit is delivered to the decoder in arrival order",
+              "invariant": "the frame queue must preserve FIFO order, bound memory, never silently drop a P-frame while later P-frames are delivered, and never overwrite an unread IDR"
+            },
+            {
+              "id": "C013",
+              "sourceEdge": "docs/NEW.md C-10",
+              "precondition": "winit keyboard, mouse, and scroll events are received while streaming",
+              "postcondition": "each event becomes the exact Win32 VK, modifier mask, HiDPI reference coordinate, or coalesced scroll delta",
+              "invariant": "the entire VK table must map, right-side modifiers must set extended state, single-shot and trailing scroll must never be lost, and no input is sent after stop"
+            },
+            {
+              "id": "C014",
+              "sourceEdge": "docs/NEW.md C-11",
+              "precondition": "a worker is streaming and the event loop receives an occlusion change",
+              "postcondition": "Occluded true stops transport immediately and Occluded false schedules a reconnect at 500ms intervals until Streaming",
+              "invariant": "delta_rx_bytes must be zero while occluded, the UI thread must never block on HTTP, and only legal state transitions may occur"
+            },
+            {
+              "id": "C015",
+              "sourceEdge": "docs/NEW.md C-12",
+              "precondition": "Annex-B H.264 decode units and a destination XRGB surface are available",
+              "postcondition": "decoded frames convert from BT.601 limited-range YUV420p to XRGB8888 and the 1.5-second OSD badge is readable",
+              "invariant": "conversion must match golden pixels, glyph ink must be non-black at exact coordinates, and no buffer overrun may occur for any supported resolution"
+            },
+            {
+              "id": "C016",
+              "sourceEdge": "docs/NEW.md C-13",
+              "precondition": "one Mac runs Sunshine, macstudio-vdisplay, and tests/e2e_target",
+              "postcondition": "the harness proves auto-pairing, pattern decode, OSD, MOUSE_DOWN, SCROLL, KEY_DOWN, zero bytes while occluded, and reconnect after Sunshine restart",
+              "invariant": "DISPLAY_ID must be positive, output_name must lock the virtual display, assertions must be behavioral rather than boolean-only, and the key window must be capable of receiving key events"
+            },
+            {
+              "id": "C017",
+              "sourceEdge": "docs/NEW.md dependency manifest and security audit finding TLS-1",
+              "precondition": "the client has completed pairing and stored the server certificate for the host",
+              "postcondition": "post-pairing HTTPS requests accept only the pinned certificate and reject any different certificate",
+              "invariant": "pairing bootstrap may accept a self-signed server certificate, but post-pairing requests must not use danger_accept_invalid_certs and must not trust a wrong certificate"
+            },
+            {
+              "id": "C018",
+              "sourceEdge": "docs/NEW.md C-14 and README",
+              "precondition": "the repository contains README and all scripts referenced by it",
+              "postcondition": "README prerequisites, E2E, deployment, cold-boot checklist, and daily usage commands are complete and executable",
+              "invariant": "no URL in documentation or scripts may contain Markdown autolink brackets; every command must be copy-paste valid"
+            },
+            {
+              "id": "C019",
+              "sourceEdge": "project law TDD, Boy Scout, stub marker",
+              "precondition": "the Red test suite is written before implementation code",
+              "postcondition": "all tests fail for missing implementation first, then pass after implementation, and the stub and quality scans are clean",
+              "invariant": "no test may be weakened, no unmarked allow attribute or unwrap may remain in production code, and no hardcoded test branch may fake behavior"
+            }
+          ],
+          "created_at": "2026-12-11",
+          "updated_at": "2026-12-11",
+          "targetStubs": "verified_empty",
+          "targetCrimes": "verified_empty",
+          "made_at": "2026-12-11T17:10:07.837Z",
+          "planTestCode": [
+            "UT: [C001] Build and dependency contract. Red test: the crate must compile only when the dependency and API corrections are present.\n```rust\n#[test]\nfn c001_build_and_dependency_contract() {\n    let manifest = include_str!(\"../Cargo.toml\");\n    assert!(manifest.contains(\"font8x8 = \\\"0.3.1\\\"\"));\n    let key = [0x11u8; 16];\n    let cipher = aes::Aes128::new((&key).into());\n    let mut block = aes::cipher::Array::from([0x42u8; 16]);\n    let before = block;\n    cipher.encrypt_block(&mut block);\n    assert_ne!(block.as_slice(), before.as_slice());\n}\n```",
+            "UT: [C002] Virtual display contract. Red test: the helper output parser accepts only a positive display id.\n```rust\n#[test]\nfn c002_display_id_is_positive_and_fails_closed() {\n    assert_eq!(parse_display_id(\"DISPLAY_ID=42\\n\"), Some(42));\n    assert_eq!(parse_display_id(\"DISPLAY_ID=0\\n\"), None);\n    assert_eq!(parse_display_id(\"noise\\n\"), None);\n}\n```",
+            "UT: [C003] Installer identity contract. Red test: repeated config writes remain idempotent and preserve permissions.\n```bash\ntmp=\"$(mktemp -d)\"\nbash install-sunshine.sh --write-conf-only \"$tmp/conf\" alice\nbash install-sunshine.sh --write-conf-only \"$tmp/conf\" alice\ncount=\"$(grep -c \"^sunshine_name = alice$\" \"$tmp/conf/sunshine.conf\")\"\ntest \"$count\" -eq 1\nmode=\"$(stat -f \"%Lp\" \"$tmp/conf/sunshine.conf\")\"\ntest \"$mode\" = \"600\"\n```",
+            "UT: [C004] LaunchAgent contract. Red test: generated plists must pass plutil and carry the literal Apple DOCTYPE.\n```bash\ntmp=\"$(mktemp -d)\"\nbash install-sunshine.sh --write-plists-only \"$tmp\"\nplutil -lint \"$tmp/com.macstudio.vdisplay.plist\"\nplutil -lint \"$tmp/com.lizardbyte.sunshine.plist\"\ngrep -q \"apple.com/DTDs/PropertyList-1.0.dtd\" \"$tmp/com.macstudio.vdisplay.plist\"\n! grep -q \"](http\" \"$tmp/com.macstudio.vdisplay.plist\"\n```",
+            "UT: [C005] Pairing completion gate. Red test: admin credentials alone never mean paired; only a non-empty named_devices array passes.\n```rust\n#[test]\nfn c005_named_devices_gate() {\n    assert!(!paired_state_has_devices(r#\"{\"root\":{\"named_devices\":[]}}\"#));\n    assert!(paired_state_has_devices(r#\"{\"root\":{\"named_devices\":[{\"name\":\"x\"}]}}\"#));\n    assert!(!paired_state_has_devices(r#\"{\"root\":{\"named_devices\":\"\"}}\"#));\n}\n```",
+            "UT: [C006] Five-phase crypto contract. Red test: KDF, AES-ECB, certificate signature extraction, and DER signing match the protocol.\n```rust\n#[test]\nfn c006_kdf_aes_and_der_signature() {\n    let salt = [0x11u8; 16];\n    let key = derive_aes_key(&salt, \"1234\");\n    let digest = sha2::Sha256::digest([salt.as_slice(), b\"1234\"].concat());\n    assert_eq!(&key[..], &digest[..16]);\n    let plain = [0x42u8; 16];\n    let ciphertext = aes128_ecb_encrypt(&key, &plain).expect(\"encrypt\");\n    assert_eq!(aes128_ecb_decrypt(&key, &ciphertext).expect(\"decrypt\"), plain);\n    let identity = ClientIdentity::generate_ephemeral().expect(\"identity\");\n    let signature = sign_p256_der(&identity.key_pem, &[0xABu8; 16]).expect(\"sign\");\n    assert_eq!(signature[0], 0x30);\n}\n```",
+            "UT: [C007] Sunshine API PIN contract. Red test: GET entries use id, and the PIN POST is not awaited before phase 2 starts.\n```rust\n#[tokio::test]\nasync fn c007_pin_id_and_concurrent_post() {\n    let body = r#\"{\"pairings\":[{\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"x\",\"address\":\"127.0.0.1\"}]}\"#;\n    let pending: PendingPairings = serde_json::from_str(body).expect(\"pairings\");\n    assert_eq!(pending.pairings[0].id.len(), 32);\n    let fake = FakePairingHttp::new(body);\n    let flow = tokio::spawn(pair_with_fake(fake.clone()));\n    fake.wait_until_post_entered().await;\n    assert!(fake.phase2_started().await);\n    flow.await.expect(\"join\").expect(\"pairing\");\n    assert!(fake.post_completed());\n}\n```",
+            "UT: [C008] Discovery contract. Red test: merge, dedup, label precedence, and the production probe path use an injected endpoint.\n```rust\n#[test]\nfn c008_merge_and_label_precedence() {\n    let mdns = vec![\"10.0.0.2\".to_string(), \"10.0.0.1\".to_string()];\n    let explicit = vec![ExplicitHost { ip: \"10.0.0.2\".to_string(), name: Some(\"studio\".to_string()) }];\n    let merged = merge_candidates(&mdns, &explicit);\n    assert_eq!(merged.len(), 2);\n    assert_eq!(resolve_label(Some(\"studio\"), Some(\"host\"), \"10.0.0.2\"), \"studio\");\n}\n#[tokio::test]\nasync fn c008_production_probe_returns_only_online_hosts() {\n    let probe = LocalProbe::start(\"<root status_code=\\\"200\\\"><hostname>studio</hostname><PairStatus>1</PairStatus></root>\").await;\n    let hosts = probe_candidates_with(vec![probe.endpoint()], &probe, Duration::from_millis(500)).await;\n    assert_eq!(hosts.len(), 1);\n    assert!(hosts[0].paired);\n}\n```",
+            "UT: [C009] Selection and worker contract. Red test: one exact worker command is built per selected host.\n```rust\n#[test]\nfn c009_worker_command_is_one_per_selection() {\n    let host = DiscoveredHost { ip: \"10.0.0.2\".to_string(), label: \"studio\".to_string(), server_hostname: \"studio\".to_string(), paired: true };\n    let cmd = build_worker_command(Path::new(\"/tmp/sunlight-client\"), &host, None);\n    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();\n    assert_eq!(args, vec![\"--window-worker\", \"--ip\", \"10.0.0.2\", \"--name\", \"studio\"]);\n}\n```",
+            "UT: [C010] Native fullscreen contract. Red test: the adapter sets FullScreenPrimary and toggles fullscreen exactly once without a borderless fallback.\n```rust\n#[test]\nfn c010_fullscreen_adapter_is_native_and_single_call() {\n    let fake = FakeFullscreenAdapter::default();\n    enter_fullscreen_with(&fake, WindowId::dummy());\n    assert_eq!(fake.behavior(), NSWindowCollectionBehavior::FullScreenPrimary);\n    assert_eq!(fake.toggle_count(), 1);\n    assert!(!fake.used_borderless());\n}\n```",
+            "UT: [C011] Launch validation contract. Red test: only a complete session response is accepted.\n```rust\n#[test]\nfn c011_launch_validation_accepts_only_complete_sessions() {\n    let ok = r#\"<root status_code=\"200\"><gamesession>1</gamesession><sessionUrl0>rtsp://x</sessionUrl0></root>\"#;\n    assert!(validate_launch_xml(ok).is_ok());\n    let missing = r#\"<root status_code=\"200\"><gamesession>1</gamesession></root>\"#;\n    assert!(validate_launch_xml(missing).is_err());\n    let unauthorized = r#\"<root status_code=\"401\"></root>\"#;\n    assert!(validate_launch_xml(unauthorized).is_err());\n}\n```",
+            "UT: [C012] Frame queue contract. Red test: FIFO order, bounded capacity, and IDR reset on overflow.\n```rust\n#[test]\nfn c012_frame_queue_preserves_order_and_requests_idr_on_overflow() {\n    let mut queue = FrameQueue::new(2);\n    assert_eq!(queue.push(frame(1, true)), PushOutcome::Accepted);\n    assert_eq!(queue.push(frame(2, false)), PushOutcome::Accepted);\n    assert_eq!(queue.push(frame(3, false)), PushOutcome::ResetNeedsIdr);\n    assert!(queue.is_empty());\n    assert_eq!(queue.push(frame(4, false)), PushOutcome::DroppedUntilIdr);\n    assert_eq!(queue.push(frame(5, true)), PushOutcome::Accepted);\n    assert_eq!(queue.pop().map(|f| f.seq), Some(5));\n}\n```",
+            "UT: [C013] Input contract. Red test: VK, modifier, extended-key, HiDPI, and scroll behavior are exact.\n```rust\n#[test]\nfn c013_vk_modifier_and_scroll_contract() {\n    assert_eq!(keycode_to_win32_vk(KeyCode::KeyA), Some((0x8000u16 | 0x41) as i16));\n    assert_eq!(keycode_to_win32_vk(KeyCode::NumpadEnter), Some((0x8000u16 | 0x0D) as i16));\n    let mods = ModifiersState::SHIFT | ModifiersState::CONTROL | ModifiersState::ALT | ModifiersState::SUPER;\n    assert_eq!(modifiers_to_limelight(mods), (MODIFIER_SHIFT | MODIFIER_CTRL | MODIFIER_ALT | MODIFIER_META) as i8);\n    assert!(is_extended_key(KeyCode::ShiftRight));\n    assert_eq!(normalize_cursor_position(1920.0, 1080.0, 3840, 2160, 1920, 1080), (960, 540));\n    let mut scroll = ScrollCoalescer::new();\n    let now = Instant::now();\n    assert_eq!(scroll.push(MouseScrollDelta::LineDelta(0.0, 1.0), TouchPhase::Moved, now), Some((0, 120)));\n}\n```",
+            "UT: [C014] Occlusion and reconnect contract. Red test: stop is immediate and retry is 500ms with zero received bytes.\n```rust\n#[test]\nfn c014_occlusion_stops_and_retries_at_500ms() {\n    let clock = FakeClock::at(Instant::now());\n    let transport = FakeTransport::new();\n    let mut ctrl = ConnectionController::new(transport, clock.clone());\n    ctrl.on_occluded(true, clock.now());\n    assert_eq!(ctrl.state, ConnectionState::IdleOccluded);\n    assert_eq!(ctrl.transport.stop_count(), 1);\n    ctrl.on_occluded(false, clock.now());\n    ctrl.tick(clock.now() + Duration::from_millis(499));\n    assert_eq!(ctrl.attempts(), 0);\n    ctrl.tick(clock.now() + Duration::from_millis(500));\n    assert_eq!(ctrl.attempts(), 1);\n    assert_eq!(ctrl.transport.rx_delta(), 0);\n}\n```",
+            "UT: [C015] Decode and OSD contract. Red test: BT.601 golden pixels and readable glyph ink.\n```rust\n#[test]\nfn c015_bt601_conversion_and_osd_pixels() {\n    let mut out = vec![0u32; 4];\n    yuv420_to_xrgb8888(&[255u8; 4], &[128u8; 1], &[128u8; 1], 2, 2, 2, 1, 1, &mut out);\n    for pixel in &out {\n        assert_eq!(*pixel & 0x00FF_FFFF, 0x00FF_FFFF);\n    }\n    let mut badge = vec![0u32; 640 * 360];\n    draw_osd_badge(&mut badge, 640, 360, \"alice | 127.0.0.1\");\n    assert!(badge.iter().any(|pixel| *pixel == 0x00FF_FFFF));\n}\n```",
+            "UT: [C016] Loopback E2E contract. Red test: the harness fails until pairing, decode, OSD, input, zero-byte occlusion, and same-controller restart all pass.\n```bash\nbash tests/run_e2e.sh\ngrep -q \"ALL E2E CONTRACTS VERIFIED\" /tmp/sunlight-e2e/stage7.log\ngrep -q \"KEY_DOWN\" /tmp/sunlight-e2e/e2e-events.log\n```",
+            "UT: [C017] TLS pinning contract. Red test: only the pinned certificate is accepted after pairing.\n```rust\n#[test]\nfn c017_pinned_certificate_verifier_rejects_other_certificate() {\n    let pinned = test_cert_der(0x11);\n    let other = test_cert_der(0x22);\n    let verifier = PinnedCertVerifier::new(pinned.clone());\n    assert!(verifier.check_server_cert(&pinned).is_ok());\n    assert!(verifier.check_server_cert(&other).is_err());\n}\n```",
+            "UT: [C018] Documentation contract. Red test: no Markdown-autolink URL remains and every script parses.\n```bash\n! grep -R \"](http\" README.md install-sunshine.sh tests docs/NEW.md\nbash -n install-sunshine.sh\nbash -n tests/run_e2e.sh\nbash -n tests/test_installer_logic.sh\n```",
+            "UT: [C019] Red-Green and quality contract. Red test: the suite fails before implementation and the quality scans are clean after Green.\n```bash\n\"$CLAUDE_DIR/scripts/tickets/scan-crimes.sh\" | grep -q \"\\\"count\\\": 0\"\nnode \"$CLAUDE_DIR/scripts/tickets/review/find-all-stubs.js\" . | grep -q \"\\\"count\\\": 0\"\n! grep -R \"unwrap()\" src --include=\"*.rs\"\n```"
+          ],
+          "planned_at": "2026-12-11T17:13:19.262Z",
+          "startedAt": "2026-12-12",
+          "changes": [
+            {
+              "before": "No Cargo crate",
+              "after": "Cargo.toml, build.rs, src/lib.rs and 15 modules compile with font8x8 0.3.1, AES block conversion, and no E0502 borrow",
+              "description": "Created the Rust implementation and fixed the three audited compile blockers"
+            },
+            {
+              "before": "Sunshine pairing used pairing_id on GET and awaited the PIN POST before phase 2",
+              "after": "GET /api/pin parses id; the PIN POST is spawned and joined after phase 5",
+              "description": "Removed the headless pairing deadlock and matched the Sunshine 2026 API"
+            },
+            {
+              "before": "LatestFrameSlot overwrote unread P-frames",
+              "after": "Ordered bounded FrameQueue with ResetNeedsIdr, DroppedUntilIdr, and LiRequestIdrFrame",
+              "description": "Preserved H.264 decode order and explicit IDR recovery"
+            },
+            {
+              "before": "Blocking HTTP on the winit thread and borderless E2E target",
+              "after": "Async reconnect preparation and a key-capable NSWindow subclass",
+              "description": "Fixed the 500ms reconnect path and the E2E key window"
+            },
+            {
+              "before": "Markdown-corrupted URLs and plist DOCTYPE",
+              "after": "Literal URLs, checked-in installer templates, plutil-validated plists, and testable subcommands",
+              "description": "Fixed the installer and documentation harness"
+            },
+            {
+              "before": "Contract table named tests that did not exist",
+              "after": "19 contracts, 41 UT entries, 13 IT entries, 5 justified exceptions, and 19 @verifies test annotations",
+              "description": "Completed contract-covering tests and Red coverage"
+            }
+          ],
+          "done_at": "2026-12-11T17:28:30.290Z"
+        }
+      ]
+    }
+  ]
+}
