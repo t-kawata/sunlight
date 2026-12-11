@@ -1,0 +1,69 @@
+{
+  "schema": "okf-asset-inventory/v1",
+  "entries": [
+    {
+      "asset": "5os-audio-test.sh",
+      "concept": "pages/assets/5os-audio-test-sh",
+      "sha256": "841cfa20828504c806f086ce8f7e9e8580d7918951cef825b5b03caf146c1a32",
+      "lines": 159,
+      "bytes": 5066,
+      "type": "Procedure"
+    },
+    {
+      "asset": "5os-down.sh",
+      "concept": "pages/assets/5os-down-sh",
+      "sha256": "f4d6dc37e8f2df8ee3d0f015fc5d08574485f09f68f2a27b0ab6195ac50ac92f",
+      "lines": 290,
+      "bytes": 9115,
+      "type": "Procedure"
+    },
+    {
+      "asset": "TRACEABILITY.md",
+      "concept": "pages/assets/traceability-md",
+      "sha256": "60ba73398598f94e2461147489d4b1dae1886d997a3d0642e5c9afaf36091389",
+      "lines": 231,
+      "bytes": 14003,
+      "type": "Reference"
+    },
+    {
+      "asset": "gates.json",
+      "concept": "pages/assets/gates-json",
+      "sha256": "ba5fc4a776d4f1747f93c0191c4828e9cf422fb49b329a47e4f30540a65beba2",
+      "lines": 378,
+      "bytes": 14043,
+      "type": "Reference"
+    },
+    {
+      "asset": "payload/ubuntu/Dockerfile",
+      "concept": "pages/assets/ubuntu-dockerfile",
+      "sha256": "b0f61c0f6ebbba296d17ab287f1f7b54e1694d9afecb99e16ef7247847f22aca",
+      "lines": 65,
+      "bytes": 3130,
+      "type": "Procedure"
+    },
+    {
+      "asset": "payload/ubuntu/bootstrap.sh",
+      "concept": "pages/assets/ubuntu-bootstrap-sh",
+      "sha256": "0bbe6bd6dddd26b518cd7d792afd75de7ef45d7ad09ac80f1e810d2334b68124",
+      "lines": 187,
+      "bytes": 8353,
+      "type": "Procedure"
+    },
+    {
+      "asset": "payload/windows/toolchain.ps1",
+      "concept": "pages/assets/windows-toolchain-ps1",
+      "sha256": "9c87978c45ba2faa033cabb2e926ddd33ddf283b9ce0b2d05edcd219b78a13ac",
+      "lines": 397,
+      "bytes": 17326,
+      "type": "Procedure"
+    },
+    {
+      "asset": "tests/run-tests.sh",
+      "concept": "pages/assets/run-tests-sh",
+      "sha256": "3ad2921803510c0bea0d9449b4d5fd3972d94bfceb4f6e808ccdb65774d0c48a",
+      "lines": 56,
+      "bytes": 1434,
+      "type": "Procedure"
+    }
+  ]
+}

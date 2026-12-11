@@ -1,0 +1,8 @@
+spec_version = "okf-source-manifest/v1"
+source_set_sha256 = "20195b0610be571fd165c34bc389797395ac89282eee57f46e304018314f3a73"
+
+[[file]]
+path = "sources/pre-okf-original.md"
+sha256 = "bec8239e819ce921d8a86c33de1e170b0d8ffea0b2ef722e92e48ec9c3fb3f04"
+lines = "1165"
+bytes = "90834"

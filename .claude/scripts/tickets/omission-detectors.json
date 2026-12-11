@@ -1,0 +1,319 @@
+{
+  "version": 3,
+  "description": "The fixed detector registry for the omission detection gate. A surface is covered only when the registered detector kind matches the surface requirement; a missing detector or artifact is visible, never a clean run.",
+  "surfaceRequirements": {
+    "spec": "judgment",
+    "rfc": "judgment",
+    "graph-node": "mechanical",
+    "graph-edge": "mechanical",
+    "dirs-tree": "mechanical",
+    "ticket": "mechanical",
+    "contract": "mechanical",
+    "contract-clause": "mechanical",
+    "acceptance": "mechanical",
+    "operation": "mechanical",
+    "sequence-step": "mechanical",
+    "boundary": "mechanical",
+    "unit": "mechanical",
+    "formula": "mechanical",
+    "file": "mechanical",
+    "stub": "mechanical",
+    "danger": "mechanical"
+  },
+  "detectors": [
+    {
+      "id": "contract-delivery",
+      "kind": "mechanical",
+      "surfaces": ["contract"],
+      "applies": { "artifacts": ["tickets"] },
+      "runner": {
+        "script": "tickets/verify-contract-delivery.js",
+        "scope": "ticket",
+        "output": "gate-report",
+        "args": ["--ticket-key=${ticketKey}", "--tickets=${ticketsPath}"]
+      },
+      "findingCodes": ["CONTRACT_CLAUSE_UNTESTED"],
+      "repair": "author-and-insert-test"
+    },
+    {
+      "id": "operation-delivery",
+      "kind": "mechanical",
+      "surfaces": ["operation", "sequence-step"],
+      "applies": { "artifacts": ["tickets"] },
+      "runner": {
+        "script": "tickets/verify-operation-delivery.js",
+        "scope": "ticket",
+        "output": "gate-report",
+        "args": ["--ticket-key=${ticketKey}", "--tickets=${ticketsPath}"]
+      },
+      "findingCodes": ["OPERATION_OBLIGATION_UNTESTED", "STEP_AXIS_NOT_DELIVERED"],
+      "repair": "author-and-insert-test"
+    },
+    {
+      "id": "acceptance-coverage",
+      "kind": "mechanical",
+      "surfaces": ["acceptance"],
+      "applies": { "artifacts": ["tickets"] },
+      "runner": {
+        "script": "tickets/verify-acceptance-coverage.js",
+        "scope": "ticket",
+        "output": "gate-report",
+        "args": ["--ticket-key=${ticketKey}", "--tickets=${ticketsPath}"]
+      },
+      "findingCodes": ["ACCEPTANCE_CRITERIA_UNTESTED"],
+      "repair": "author-and-insert-test"
+    },
+    {
+      "id": "formula-delivery",
+      "kind": "mechanical",
+      "surfaces": ["formula"],
+      "applies": { "artifacts": ["tickets", "formulas"] },
+      "runner": {
+        "script": "tickets/verify-formula-delivery.js",
+        "scope": "ticket",
+        "output": "gate-report",
+        "args": ["--ticket-key=${ticketKey}", "--tickets=${ticketsPath}"]
+      },
+      "findingCodes": ["FORMULA_IMPLEMENTATION_MISSING", "FORMULA_TEST_MISSING"],
+      "repair": "implement-formula-and-test"
+    },
+    {
+      "id": "red-coverage",
+      "kind": "mechanical",
+      "surfaces": ["file"],
+      "applies": { "artifacts": ["tickets"] },
+      "runner": {
+        "script": "tickets/verify-red-coverage.js",
+        "scope": "ticket",
+        "output": "stderr-template",
+        "args": ["--ticket-key=${ticketKey}"]
+      },
+      "findingCodes": ["RED_CONTRACT_UNCOVERED"],
+      "repair": "add-verifies-annotation"
+    },
+    {
+      "id": "ticket-closure",
+      "kind": "mechanical",
+      "surfaces": ["ticket", "unit", "boundary"],
+      "applies": { "artifacts": ["tickets"] },
+      "runner": {
+        "script": "tickets/verify-ticket-closure.js",
+        "scope": "package",
+        "output": "stderr-template",
+        "args": ["--tickets=${ticketsPath}"]
+      },
+      "findingCodes": ["CONTRACT_CHAIN_OPEN", "MISSING_UNIT_AT_LAYER", "MISSING_BOUNDARY_CONTRACT"],
+      "repair": "repair-ticket-closure"
+    },
+    {
+      "id": "graph-integrity",
+      "kind": "mechanical",
+      "surfaces": ["graph-node", "graph-edge"],
+      "applies": { "artifacts": ["graph", "rfc"] },
+      "runner": {
+        "script": "rfc-graph/verify-graph-integrity.js",
+        "scope": "package",
+        "output": "json-findings",
+        "args": ["--graph-after=${graphPath}", "--source=${rfcPath}"]
+      },
+      "findingCodes": ["GRAPH_INTEGRITY_FAILED"],
+      "repair": "run-graphify"
+    },
+    {
+      "id": "dirs-tree-schema",
+      "kind": "mechanical",
+      "surfaces": ["dirs-tree"],
+      "applies": { "artifacts": ["graph", "dirs-tree"] },
+      "runner": {
+        "script": "rfc-graph/validate-dirs-tree-schema.js",
+        "scope": "package",
+        "output": "json-findings",
+        "args": ["--dirs-tree=${dirsTreePath}", "--graph=${graphPath}"]
+      },
+      "findingCodes": ["DIRS_TREE_SCHEMA_FAILED"],
+      "repair": "run-boundify"
+    },
+    {
+      "id": "chain",
+      "kind": "mechanical",
+      "surfaces": ["sequence-step", "boundary"],
+      "applies": { "artifacts": ["graph", "dirs-tree", "tickets"] },
+      "runner": {
+        "script": "sequences-slice/verify-chain.mjs",
+        "scope": "package",
+        "output": "json-findings",
+        "args": ["--stage=split", "--package=${cwd}", "--graph=${graphPath}", "--dirs-tree=${dirsTreePath}", "--tickets=${ticketsPath}"]
+      },
+      "findingCodes": ["CONTRACT_CHAIN_OPEN", "SEQUENCE_STEPS_UNDISTRIBUTED"],
+      "findingSurfaces": {
+        "FORMULA_SET_MISMATCH": "formula",
+        "FORMULA_BODY_MISMATCH": "formula",
+        "FORMULA_DIGEST_MISMATCH": "formula",
+        "UNIT_SET_MISMATCH": "unit"
+      },
+      "repair": "run-split-to-tickets"
+    },
+    {
+      "id": "incomplete-implementation",
+      "kind": "mechanical",
+      "surfaces": ["file", "stub"],
+      "applies": { "artifacts": ["source"] },
+      "runner": {
+        "script": "tickets/scan-incomplete-implementations.js",
+        "scope": "package",
+        "output": "json-findings",
+        "args": ["--dir=.", "--mode=stubs", "--source-set=omission", "--apply-classification=OMISSION-CLASSIFICATION.json"]
+      },
+      "findingCodes": ["INCOMPLETE_IMPLEMENTATION_UNMARKED"],
+      "repair": "insert-stub-or-implement"
+    },
+    {
+      "id": "stub-marker",
+      "kind": "mechanical",
+      "surfaces": ["stub"],
+      "applies": { "artifacts": ["source"] },
+      "runner": {
+        "script": "tickets/review/find-all-stubs.js",
+        "scope": "package",
+        "output": "stub-findings",
+        "args": ["."]
+      },
+      "findingCodes": ["STUB_KEY_UNRESOLVABLE"],
+      "repair": "repair-stub-key"
+    },
+    {
+      "id": "quality-danger",
+      "kind": "mechanical",
+      "surfaces": ["danger"],
+      "applies": { "artifacts": ["source"] },
+      "runner": {
+        "script": "tickets/review/run-quality-checks.js",
+        "scope": "ticket-files",
+        "output": "quality-report",
+        "args": ["${files}"]
+      },
+      "findingCodes": ["QUALITY_DANGER"],
+      "repair": "fix-quality-issue"
+    },
+    {
+      "id": "contract-inventory",
+      "kind": "inventory",
+      "surfaces": ["contract-clause"],
+      "inputs": ["inventory", "source"],
+      "scope": "package",
+      "calibration": { "seed": "drop a source element" },
+      "runner": {
+        "script": "tickets/build-contract-inventory.js",
+        "scope": "package",
+        "output": "json-findings",
+        "args": ["--cwd=${cwd}"]
+      },
+      "findingCodes": ["INVENTORY_SOURCE_UNACCOUNTED", "INVENTORY_DIGEST_MISMATCH", "REPAIR_REQUIRED"],
+      "repair": "rebuild-inventory"
+    },
+    {
+      "id": "test-index",
+      "kind": "inventory",
+      "surfaces": ["contract-clause"],
+      "inputs": ["test-index", "source"],
+      "scope": "package",
+      "calibration": { "seed": "drop a test entry" },
+      "runner": {
+        "script": "tickets/build-test-index.js",
+        "scope": "package",
+        "output": "json-findings",
+        "args": ["--cwd=${cwd}"]
+      },
+      "findingCodes": ["TEST_FILE_UNACCOUNTED", "ADAPTER_MISSING", "REPAIR_REQUIRED"],
+      "repair": "rebuild-test-index"
+    },
+    {
+      "id": "clause-coverage",
+      "kind": "mechanical",
+      "surfaces": ["contract-clause"],
+      "inputs": ["inventory", "test-index", "coverage"],
+      "scope": "clause",
+      "calibration": { "seed": "remove the mapping" },
+      "runner": {
+        "script": "tickets/scan-clause-coverage.js",
+        "scope": "package",
+        "output": "json-findings",
+        "args": ["--cwd=${cwd}"]
+      },
+      "findingCodes": ["CLAUSE_UNMAPPED", "CLAUSE_UNCLASSIFIED", "TEST_MISSING", "TEST_IGNORED"],
+      "repair": "author-and-prove-test"
+    },
+    {
+      "id": "detection-proof",
+      "kind": "proof",
+      "surfaces": ["contract-clause"],
+      "inputs": ["coverage", "test-index", "proof"],
+      "scope": "clause",
+      "calibration": { "seed": "leave the suite green" },
+      "runner": {
+        "script": "tickets/run-detection-proofs.js",
+        "scope": "package",
+        "output": "json-findings",
+        "args": ["--cwd=${cwd}", "--proofs=changed"]
+      },
+      "findingCodes": ["CLAUSE_PROOF_MISSING", "CLAUSE_PROOF_STALE", "CLAUSE_PROOF_FAILED", "CLAUSE_PROOF_UNSTABLE", "REPAIR_REQUIRED"],
+      "repair": "author-and-prove-test"
+    },
+    {
+      "id": "contract-translation",
+      "kind": "judgment",
+      "surfaces": ["contract"],
+      "criterion": "A",
+      "obligation": "translate every precondition, postcondition and invariant into test input and assertion code"
+    },
+    {
+      "id": "violation-detection",
+      "kind": "judgment",
+      "surfaces": ["contract"],
+      "criterion": "B",
+      "obligation": "prove that removing the implementation makes an existing test fail"
+    },
+    {
+      "id": "test-precision",
+      "kind": "judgment",
+      "surfaces": ["contract"],
+      "criterion": "C",
+      "obligation": "prove that each assertion is precise and every boundary is exercised"
+    },
+    {
+      "id": "design-intent",
+      "kind": "judgment",
+      "surfaces": ["rfc", "spec"],
+      "criterion": "design-intent",
+      "obligation": "check that the RFC and SPEC state the intended behavior without contradiction or omission"
+    },
+    {
+      "id": "boundary-semantics",
+      "kind": "judgment",
+      "surfaces": ["boundary"],
+      "criterion": "boundary-semantics",
+      "obligation": "check that both sides of every boundary agree on the shared clauses"
+    }
+  ],
+  "clauseSeeds": [
+    { "detectorId": "contract-inventory", "surface": "contract-clause" },
+    { "detectorId": "test-index", "surface": "contract-clause" },
+    { "detectorId": "clause-coverage", "surface": "contract-clause" },
+    { "detectorId": "detection-proof", "surface": "contract-clause" }
+  ],
+  "seeds": [
+    { "detectorId": "contract-delivery", "surface": "contract" },
+    { "detectorId": "operation-delivery", "surface": "operation" },
+    { "detectorId": "acceptance-coverage", "surface": "acceptance" },
+    { "detectorId": "formula-delivery", "surface": "formula" },
+    { "detectorId": "red-coverage", "surface": "file" },
+    { "detectorId": "ticket-closure", "surface": "ticket" },
+    { "detectorId": "graph-integrity", "surface": "graph-node" },
+    { "detectorId": "dirs-tree-schema", "surface": "dirs-tree" },
+    { "detectorId": "chain", "surface": "sequence-step" },
+    { "detectorId": "incomplete-implementation", "surface": "file" },
+    { "detectorId": "stub-marker", "surface": "stub" },
+    { "detectorId": "quality-danger", "surface": "danger" },
+    { "detectorId": "clause-coverage", "surface": "contract-clause" }
+  ]
+}

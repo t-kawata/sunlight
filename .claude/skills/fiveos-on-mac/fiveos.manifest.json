@@ -1,0 +1,731 @@
+{
+  "schema": "fiveos-asset-snapshot/v1",
+  "source": "~/shyme/gaia/docs/fiveos",
+  "syncedAt": "2026-12-07T08:32:11.821039Z",
+  "totals": {
+    "files": 90,
+    "bytes": 34666026
+  },
+  "entries": [
+    {
+      "path": "5os-audio-test.sh",
+      "size": 5066,
+      "mode": 493,
+      "sha256": "841cfa20828504c806f086ce8f7e9e8580d7918951cef825b5b03caf146c1a32",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "5os-down.sh",
+      "size": 10566,
+      "mode": 493,
+      "sha256": "3270af7e62255e517cc7bb05298ee6e52d07c58c9bb017906b42988e00ee8e83",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "5os-up.sh",
+      "size": 26547,
+      "mode": 493,
+      "sha256": "1a8944d29f15b1419b489efc6ef172966a1d25cb6f47daf257f56fc96e53d060",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "DESIGN.md",
+      "size": 92125,
+      "mode": 420,
+      "sha256": "49c26f3d0c976677ee238b2b1773e302c678cdd4c8a0026884e7eac5c74aebe9",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "INPUT-AUDIO-DEVICE-RESEARCH.md",
+      "size": 6325,
+      "mode": 420,
+      "sha256": "84da6d51fb764f87ecc03a40579af49a226881d972342b0f16da7aa10a70a66e",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "ORDER.md",
+      "size": 13778,
+      "mode": 420,
+      "sha256": "b0a2c3f91513e156eb4c4f80283309fa8f3fd5bdec0bcf6a07946d0a1071e1cd",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "README-JA.md",
+      "size": 41146,
+      "mode": 420,
+      "sha256": "a9d204cf3a04246687b9db834c6efad403a369f71c90a5c5b119c324546fec12",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "README.md",
+      "size": 35544,
+      "mode": 420,
+      "sha256": "4619342795fcc07106946c01ddbc5859bc1245a18f756e335456c16005adf37e",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "REQUIREMENTS.md",
+      "size": 52416,
+      "mode": 420,
+      "sha256": "22ae7116f89caf9403b228d6775b924aba4e2469091a210ebf060060c22de776",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "TEST-REPORT.md",
+      "size": 18097,
+      "mode": 420,
+      "sha256": "d3b2b3e3e9f593c3af981c1d719e451cf562045e691fba84b66360194ca296aa",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "TRACEABILITY.md",
+      "size": 14003,
+      "mode": 420,
+      "sha256": "60ba73398598f94e2461147489d4b1dae1886d997a3d0642e5c9afaf36091389",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "gates.ja.json",
+      "size": 17815,
+      "mode": 420,
+      "sha256": "aeae0b8078eb6033daf29f8fdfde732883d62f971cba5649bd5064ee6b16513b",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "gates.json",
+      "size": 19848,
+      "mode": 420,
+      "sha256": "83cfae67a55065476a76900f120ca7f62c96578fa86c04fab429f2f73e5a7aa3",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "keys/id_ed25519_fiveos",
+      "size": 411,
+      "mode": 420,
+      "sha256": "030c174901e0dce388efc6b8ddfe2454e8751bc9ee72e510b3bb6401e84f4234",
+      "mutable": false,
+      "sensitive": true
+    },
+    {
+      "path": "keys/id_ed25519_fiveos.pub",
+      "size": 96,
+      "mode": 420,
+      "sha256": "41e5c74007c031afc0f52834f6d792e82913555dbfe0286374460961132eabdc",
+      "mutable": false,
+      "sensitive": true
+    },
+    {
+      "path": "lib/audio.sh",
+      "size": 7764,
+      "mode": 420,
+      "sha256": "6d8206f92ccde02ea3c3915b2a203e43e5e6917b5f32b1e117e714b9d540de14",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/build-gate.sh",
+      "size": 5041,
+      "mode": 420,
+      "sha256": "b4118e3716ce6ef94e25eb72a535b4fbe57aeeb57a33f92063ed2f2b0a1b7986",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/cli.sh",
+      "size": 12802,
+      "mode": 420,
+      "sha256": "426cc4bbe66d3c2b365c7067d4ebf4edca96af4e11d6d047f265fdf6b6264496",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/common.sh",
+      "size": 5782,
+      "mode": 420,
+      "sha256": "9248aa65ce6d06a6f0b8f1c5c55ee4ceeda44d5223c9419da30646c0e8ef5de0",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/container.sh",
+      "size": 4578,
+      "mode": 420,
+      "sha256": "48103db909038bd1e3322f38c39bf046ff7ac6676b369c13e4a9de51aa1b1340",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/fusion.sh",
+      "size": 14486,
+      "mode": 420,
+      "sha256": "917094cfdb9e7df703395228ddd47d916920015493a428b58a696dbb80da6060",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/gate.sh",
+      "size": 7226,
+      "mode": 420,
+      "sha256": "527797b2f9963f73901b1cf0a7b02b67bbf18baaa5e74615c1abf5bcd96dbe8c",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/host.sh",
+      "size": 4226,
+      "mode": 420,
+      "sha256": "93e0b7f83158ab5b9127c1c00d59f391044080d5929ed2543f517bf8705badd9",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/lock.sh",
+      "size": 1348,
+      "mode": 420,
+      "sha256": "bed1f3ca88818f2e4346cc11ab04cf193ec71317a778b695a0cd142240ca0645",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/manual-ja.sh",
+      "size": 10903,
+      "mode": 420,
+      "sha256": "41d956ca7303630c3c3101141732530e8cfa9df8e42f94af82950eacad2c8ff5",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/manual.sh",
+      "size": 20116,
+      "mode": 420,
+      "sha256": "0005082f66b607299481b9bb352a9816296aee8950a9118e0d77889fd3326922",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/preflight.sh",
+      "size": 8770,
+      "mode": 420,
+      "sha256": "948ef5250658d039818ace24edb0fb60a7c5045b49e7121250a349a024841a0d",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/prompt.sh",
+      "size": 10720,
+      "mode": 420,
+      "sha256": "05fd90e01feea58c3bf5eb4f0cbace339b6cf84bbd03bc9fbdecdb2a53558e2a",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/report-ja.sh",
+      "size": 12800,
+      "mode": 420,
+      "sha256": "b6c3b09cea4ebf05a0a03ced6a322cc2bab730ffffd4759cb20c9c7f42cd8ca7",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/report.sh",
+      "size": 13981,
+      "mode": 420,
+      "sha256": "ff6419ed3e6a708174dc0e4613667626f7f2a3998b8c7b07a7462d546cf90529",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/sshcfg.sh",
+      "size": 8537,
+      "mode": 420,
+      "sha256": "d6fdc1e9deda796544c3a0a9e3790f69189dd9d753065aa58ec6d3b9592752c5",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/stages.sh",
+      "size": 37954,
+      "mode": 420,
+      "sha256": "eebc823b0ea260c6688a8fec1303f76596f5ca2716055235148c07f4e25ab7c8",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/state.sh",
+      "size": 8868,
+      "mode": 420,
+      "sha256": "948613eb8a542bb0bf698d430ff3209f1a757d9dae4a0a55f451b53222bfaa56",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/timeout.sh",
+      "size": 1493,
+      "mode": 420,
+      "sha256": "65d110d0072715ba421b67cbce2ad379f9e14da36fc4c0ef01041793d83bbe8d",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/ubuntu.sh",
+      "size": 4317,
+      "mode": 420,
+      "sha256": "38628aac7c204e7a447e2b4a99e8ab1b195870aa3d0a072a5e8efa65bdbc7017",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/validate.sh",
+      "size": 11347,
+      "mode": 420,
+      "sha256": "1d7323513e1c97bd0912b0e7102f1849ac7451e8ca002d64a6be891e26bb91d1",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "lib/windows.sh",
+      "size": 2460,
+      "mode": 420,
+      "sha256": "16e8adecb0ea7ff23d4b58f9ebf6a86f98b76ea480d3cd98af53379ae8294557",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "null",
+      "size": 411,
+      "mode": 420,
+      "sha256": "0765a4bf371c82d3886a8df7c21a586f878dd5c13a1a33f524002e24945cccde",
+      "mutable": false,
+      "sensitive": true
+    },
+    {
+      "path": "null.pub",
+      "size": 96,
+      "mode": 420,
+      "sha256": "71f1c0263d2f6eda6be3797825bfe6b9ae0ca0287aa2607a7cc335664bc00070",
+      "mutable": false,
+      "sensitive": true
+    },
+    {
+      "path": "payload/target-check.sh",
+      "size": 2509,
+      "mode": 493,
+      "sha256": "45899d2404169e896c9967232191310d27b806735b2421c526b37ef9421c1ede",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/ubuntu/Dockerfile",
+      "size": 3130,
+      "mode": 420,
+      "sha256": "b0f61c0f6ebbba296d17ab287f1f7b54e1694d9afecb99e16ef7247847f22aca",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/ubuntu/bootstrap.sh",
+      "size": 8353,
+      "mode": 420,
+      "sha256": "0bbe6bd6dddd26b518cd7d792afd75de7ef45d7ad09ac80f1e810d2334b68124",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/ubuntu/entrypoint.sh",
+      "size": 234,
+      "mode": 420,
+      "sha256": "c8eaf5a9101d63d29bbc5db04017b99af51d2b9451dff03c9793b89b7351b626",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/ubuntu/meta-data",
+      "size": 62,
+      "mode": 420,
+      "sha256": "ba60c3e0240d45982d0e1ebb182a7e6ab52c35371063966b4835d6e947780dc7",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/ubuntu/user-data",
+      "size": 1407,
+      "mode": 420,
+      "sha256": "e935dfb2e835a8580bed976f3c75ab8ad03650cc67f015e470380fb821b103c5",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/FiveOSAdminService.cs",
+      "size": 384,
+      "mode": 420,
+      "sha256": "d0756b3084b93e6c5e19d8d9330123264af931102aba73470b4b383d48f752f6",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/FiveOSAudioAgent.cs",
+      "size": 382,
+      "mode": 420,
+      "sha256": "7fb348bdb73d902eb88731d46eb7aa0456187bd6cb9cec048e931afbd9e2f7bb",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/FiveOSBrokerCore.cs",
+      "size": 9646,
+      "mode": 420,
+      "sha256": "72271a5da624c9d7ab73338aa3af9f38472f54cbb44f31d5fd3b2f2bf8bb433e",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/FiveOSClient.cs",
+      "size": 1146,
+      "mode": 420,
+      "sha256": "6882aa35eeb4e6a5fbe45c72b985aa1a6599157246805ff5a329d3ef99051433",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/FiveOSPe.cs",
+      "size": 1357,
+      "mode": 420,
+      "sha256": "6684d3225022138bf90efa59d3d21e5dc5923c239481cb97f685d09b8185280d",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/FiveOSShell.cs",
+      "size": 3922,
+      "mode": 420,
+      "sha256": "d0fa13260ea7a1e7165cd6370b705190602cd3bb6000a0447f215c1e9cec2b42",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/bootstrap.ps1",
+      "size": 14634,
+      "mode": 420,
+      "sha256": "e33b99877046d5fabd8a07ad74bd06851d27801089b8e0efcb44f2248e27dd2d",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/target-check.ps1",
+      "size": 4204,
+      "mode": 420,
+      "sha256": "f10ffc68398ded926c0a9227ff7941da79be00c49b7a91a34575b34d1264c954",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "payload/windows/toolchain.ps1",
+      "size": 17326,
+      "mode": 420,
+      "sha256": "9c87978c45ba2faa033cabb2e926ddd33ddf283b9ce0b2d05edcd219b78a13ac",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "probes/audio/.gitignore",
+      "size": 8,
+      "mode": 420,
+      "sha256": "b53ee26e6ff1da219b0563333a76d2c9ec19eec713d6ee54e11a1edacb0e9f3d",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "probes/audio/Cargo.lock",
+      "size": 21507,
+      "mode": 420,
+      "sha256": "5e933ec7b9143503547e464927f576263926fbe101e9a322219e070fa52f075c",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "probes/audio/Cargo.toml",
+      "size": 103,
+      "mode": 420,
+      "sha256": "74c793294e95941744b8954ff734581781db9a54fbf8e4f49158a8afbc75928e",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "probes/audio/src/main.rs",
+      "size": 34953,
+      "mode": 420,
+      "sha256": "fa280220449735049dcf196dbb84b2865f6e1226db428b9233bedf219b713079",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/lib.sh",
+      "size": 3367,
+      "mode": 420,
+      "sha256": "e69a51afd5b1b3de46656fce81f0f6fb30d6202811b42dcba04a85a369c84b4e",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/run-tests.sh",
+      "size": 1434,
+      "mode": 493,
+      "sha256": "3ad2921803510c0bea0d9449b4d5fd3972d94bfceb4f6e808ccdb65774d0c48a",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_audio_stream.sh",
+      "size": 3129,
+      "mode": 420,
+      "sha256": "e022d82d1f60d1f478531db915819c57682da30715d8b883b7d9cf750d7a56a0",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_auto_step.sh",
+      "size": 1934,
+      "mode": 420,
+      "sha256": "3fdf7df52f8a9836eb92f03f2441f03c7fc7748cc0e4ef3aef456875c4ee595b",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_build_prerequisites.sh",
+      "size": 8848,
+      "mode": 420,
+      "sha256": "abad6d541ba42cccbbd570dc0300eb9c14096cee3d8b6ab14479ad18eb74e18a",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_cli.sh",
+      "size": 3610,
+      "mode": 420,
+      "sha256": "7a1d331b8cd551b78f6b862594843fa62e86ef191e8c96047e3573f2f53e2002",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_common.sh",
+      "size": 2850,
+      "mode": 420,
+      "sha256": "5c16bdcd74d715d4c20600fc2f0f3b3aea2db41654ef4f07b019a7e8533456ec",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_down.sh",
+      "size": 9669,
+      "mode": 420,
+      "sha256": "b766ccf8f791794e5586f75a2a522763cf5a6e7db66388c9ff04901445f962ea",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_fusion.sh",
+      "size": 6301,
+      "mode": 420,
+      "sha256": "c68aa24eac8319a6e83fb3a4bf18a153eb7451be88ee995085c022cc8431eac2",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_gate_check.sh",
+      "size": 3741,
+      "mode": 420,
+      "sha256": "e6e3b25d0971a0de94c9f35ca90ac3b3fee9408cdc825c24b4bf145c26124a42",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_gate_ledger.sh",
+      "size": 1732,
+      "mode": 420,
+      "sha256": "51beac5fc77d3ef3f8f73e4696a0417be9179bfe0915549aeaf3ba480bc7425d",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_gate_registry.sh",
+      "size": 2539,
+      "mode": 420,
+      "sha256": "b863d43802164800c33b27a41d8542032a9e4c6bb2001175665c6490252ba636",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_host.sh",
+      "size": 3385,
+      "mode": 420,
+      "sha256": "00611a6d7479ff1d49d937c63bdc5e274ff96f8ca932e242b6b4af985a3ec7b3",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_isolation.sh",
+      "size": 816,
+      "mode": 420,
+      "sha256": "7e5b35cdea99ebb36ebb13af5c0dc9fb1d11b1b6549c6dc35dbd529ae8eaf2e3",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_lock.sh",
+      "size": 1429,
+      "mode": 420,
+      "sha256": "94af64c858163e67f9f4f2381b108a347435be47d4a6399783b5621cf032ee4b",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_payload_short.sh",
+      "size": 1949,
+      "mode": 420,
+      "sha256": "345c1d8becac3bfdc6e3f5cba62a31ceea9da64c529379a598131a8c12ccdf70",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_payload_static.sh",
+      "size": 12637,
+      "mode": 420,
+      "sha256": "c9a4ff617c8cb2222b44e753690a7d6d55ee4820f1a37c1a97eef49a213389bb",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_pending_json.sh",
+      "size": 2578,
+      "mode": 420,
+      "sha256": "ba5e28f0770ff64a21c6573611f047ec038c4cef05fa147b924d05a90b816ce7",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_plan_json.sh",
+      "size": 1236,
+      "mode": 420,
+      "sha256": "454d5a5657e450befb891ff2b6aaf729072f5fffd90700f5baed35676c8adf86",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_preflight.sh",
+      "size": 4507,
+      "mode": 420,
+      "sha256": "507e58dec68a5e59278d0d765410896c30e8544b6565cebe605d177743714e5f",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_prompt.sh",
+      "size": 7737,
+      "mode": 420,
+      "sha256": "9f36a8c5b82f8fc9c9953a478791ebca7ac9909f86b0ed78c8404899e7207a12",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_remote.sh",
+      "size": 3537,
+      "mode": 420,
+      "sha256": "cc88cda267694e38d54222608bc2668cc0dff537c439587bb8628b61bfc4bec5",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_report.sh",
+      "size": 5094,
+      "mode": 420,
+      "sha256": "00b454466345569eb00e2a034774bf7c2832af819e693cb289839aa50409cf05",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_resume_json.sh",
+      "size": 1338,
+      "mode": 420,
+      "sha256": "cd19d1ed8ee1db333987b9550a8607545541935db478b17625b10c99335544ef",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_sshcfg.sh",
+      "size": 5221,
+      "mode": 420,
+      "sha256": "d56024689778603c7ce0147d855cddb5909609f2f18c600719df1a2f1872a70c",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_stages_s13.sh",
+      "size": 3634,
+      "mode": 420,
+      "sha256": "2c1fc1aa120ffa8567ba351daf1cf9ccca79dac13f387a079fed29247a239a2f",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_state.sh",
+      "size": 3011,
+      "mode": 420,
+      "sha256": "1f2c8ef7f69d3e9dbfe3bfc614d315f899758f57c3630d52016ab62938289a66",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_timeout.sh",
+      "size": 1257,
+      "mode": 420,
+      "sha256": "d469462074d70c1b9962581bca6f7456c027d90e755b32839accab843becd2ac",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_up.sh",
+      "size": 8750,
+      "mode": 420,
+      "sha256": "3e8939c729e44cfe443bbea2231933be367e56110336156d998fe888e59fa207",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_validate.sh",
+      "size": 3001,
+      "mode": 420,
+      "sha256": "4aa3ef3d6a5eb2ee1fa30355a84de0d0c92eb917275694e1889441e8b52a6e8a",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "tests/test_vmcreate.sh",
+      "size": 1461,
+      "mode": 420,
+      "sha256": "3f2d32fc9b5188e1be2e314363c7a405949622c18c4b9ed1e86c36e80577028f",
+      "mutable": false,
+      "sensitive": false
+    },
+    {
+      "path": "wav/sample.wav",
+      "size": 33849218,
+      "mode": 420,
+      "sha256": "f207120e96c5566315128d4d7e14878b137a9f17d88f63cad02db58caff5a301",
+      "mutable": false,
+      "sensitive": false
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "schema": "okf-asset-coverage/v1",
+  "asset_roots": [
+    "5os-audio-test.sh",
+    "5os-down.sh",
+    "TRACEABILITY.md",
+    "gates.json",
+    "payload",
+    "tests"
+  ],
+  "records": [
+    {
+      "asset_root": "5os-audio-test.sh",
+      "files": 1,
+      "concepts": 1,
+      "unmappedFiles": 0,
+      "unmappedLines": 0
+    },
+    {
+      "asset_root": "5os-down.sh",
+      "files": 1,
+      "concepts": 1,
+      "unmappedFiles": 0,
+      "unmappedLines": 0
+    },
+    {
+      "asset_root": "TRACEABILITY.md",
+      "files": 1,
+      "concepts": 1,
+      "unmappedFiles": 0,
+      "unmappedLines": 0
+    },
+    {
+      "asset_root": "gates.json",
+      "files": 1,
+      "concepts": 1,
+      "unmappedFiles": 0,
+      "unmappedLines": 0
+    },
+    {
+      "asset_root": "payload",
+      "files": 3,
+      "concepts": 3,
+      "unmappedFiles": 0,
+      "unmappedLines": 0
+    },
+    {
+      "asset_root": "tests",
+      "files": 1,
+      "concepts": 1,
+      "unmappedFiles": 0,
+      "unmappedLines": 0
+    }
+  ],
+  "counts": {
+    "files": 8,
+    "concepts": 8,
+    "unmappedFiles": 0,
+    "unmappedLines": 0
+  }
+}

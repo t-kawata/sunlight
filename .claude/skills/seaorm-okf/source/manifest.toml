@@ -1,0 +1,8 @@
+spec_version = "okf-source-manifest/v1"
+source_set_sha256 = "bdabd17307756154c1db1d8a5cb1289b30fecf7c61e46fabcf01adf4f7f1e577"
+
+[[file]]
+path = "sources/seaorm-guide.md"
+sha256 = "058bec29db8a6f482a13060e1b4a08968e4a740e66a3bde235bd0f3730cfa669"
+lines = "1254"
+bytes = "56498"
