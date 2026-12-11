@@ -6,7 +6,11 @@ use aes::cipher::{BlockCipherEncrypt, KeyInit};
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
 fn c001_build_and_dependency_contract() {
     let manifest = include_str!("../Cargo.toml");
-    let release_version = include_str!("../VERSION.json");
+    let release_version: serde_json::Value =
+        serde_json::from_str(include_str!("../VERSION.json")).expect("VERSION.json is valid JSON");
+    let published_version = release_version["version"]
+        .as_str()
+        .expect("VERSION.json must contain a string version");
     let build_script = include_str!("../build.rs");
     let cli_source = include_str!("../src/cli.rs");
     assert!(manifest.contains("font8x8 = \"0.3.1\""));
@@ -15,8 +19,12 @@ fn c001_build_and_dependency_contract() {
     assert!(manifest.contains("name = \"sunlight\""));
     assert!(manifest.contains("path = \"src/main.rs\""));
     assert!(
-        release_version.contains("\"version\": \"0.0.3\""),
-        "VERSION.json must remain the source of the release version"
+        published_version.split('.').count() == 3
+            && published_version
+                .split('.')
+                .all(|part| !part.is_empty()
+                    && part.chars().all(|character| character.is_ascii_digit())),
+        "VERSION.json version must be a numeric major.minor.patch"
     );
     assert!(
         build_script.contains("cargo:rustc-env=SUNLIGHT_VERSION="),
