@@ -36,7 +36,12 @@ then pauses for two things:
 1. Grant Screen Recording and Accessibility when macOS asks.
 2. Leave the installer waiting at the Sunshine Web UI pairing prompt.
 
-Do not close this terminal. Continue on the MacBook Pro.
+Leave this terminal open. The installer is waiting for the TCC and pairing
+prompts below; closing it runs the script with SIGHUP and skips the final
+state sync and restart. Rerun `sudo bash install-sunshine.sh` if it is closed
+accidentally. **Do not reboot the Mac Studio yet.** The LaunchAgents start
+immediately. A reboot is only needed later for the cold-boot acceptance check
+after installation completes.
 
 ### 2. MacBook Pro (client)
 
@@ -69,10 +74,7 @@ approve the pairing.
 Return to the Mac Studio terminal and press Enter at the pairing prompt. The
 installer syncs the paired state and completes.
 
-The client connects and opens a fullscreen stream window. From then on:
-
-- **Mac Studio:** Sunshine starts automatically as a LaunchAgent. Do nothing.
-- **MacBook Pro:** run `~/.local/bin/sunlight`.
+The client connects and opens a fullscreen stream window.
 
 ### If the Mac Studio is not discovered
 
@@ -95,6 +97,45 @@ The file is a JSON array:
 
 `ip` is required. `name` is optional. If `name` is omitted, the server hostname
 or IP is used.
+
+## Daily use
+
+This section is for the second and later connections. Do not rerun the
+Quick Start scripts.
+
+### Start and connect
+
+1. **Mac Studio: do nothing.** Sunshine and the virtual display start
+   automatically as LaunchAgents when the Mac Studio boots or the user logs in.
+   Keep the client on the same local network.
+2. **MacBook Pro:** open a terminal and run:
+
+   ```bash
+   ~/.local/bin/sunlight
+   ```
+
+   If the Mac Studio is not discovered, use the hosts file instead:
+
+   ```bash
+   ~/.local/bin/sunlight --hosts hosts.json
+   ```
+
+3. Use the arrow keys and Space to select each Mac Studio, then press Enter.
+   Each selected server opens in its own fullscreen stream window.
+4. Operate the Mac Studio normally with the keyboard and mouse. Use a
+   three-finger horizontal swipe to move between native Spaces.
+
+### Switch spaces
+
+- Swipe away from a Space to stop its stream and save bandwidth.
+- Swipe back. The stream reconnects automatically after 500 ms.
+- Close a stream window to disconnect that Mac Studio.
+
+### Restart the MacBook Pro client
+
+To end all streams, close every stream window, then press Ctrl+C in the
+terminal that launched `sunlight`. To connect again, run
+`~/.local/bin/sunlight` again.
 
 ## Optional: local E2E test on one Mac
 
@@ -208,12 +249,3 @@ They cannot be claimed green by a unit test:
 4. If the OS denies uid-0 capture, deploy MDM PPPC for Screen Recording and
    Accessibility, or enable Automatic Login.
 
-## Daily use
-
-```bash
-~/.local/bin/sunlight
-~/.local/bin/sunlight --hosts hosts.json
-```
-
-Use the arrow keys and Space to select hosts, press Enter, and navigate the
-native Spaces with a three-finger horizontal swipe.

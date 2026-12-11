@@ -1,0 +1,199 @@
+# Sunlight
+
+Sunlightは、SunshineおよびMoonlight互換ストリーミングを通じて、ヘッドレスのMac StudioをMacBook Proへストリーミングします。
+
+## クイックスタート
+
+### 0. 各Macでの初回のみ必要な前提条件
+
+Xcode Command Line ToolsとHomebrewがすでにインストールされている場合は、このブロックをスキップしてください。
+
+```bash
+xcode-select --install
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+```
+
+続行する前に、Xcodeインストーラの完了を待ってください。セットアップスクリプトはRustとビルド依存関係を独自にインストールします。このブロックでインストールするのはXcode Command Line ToolsとHomebrewだけです。
+
+### 1. Mac Studio（サーバー）
+
+Mac Studioでターミナルを開き、次を実行してください。
+
+```bash
+git clone https://github.com/t-kawata/sunlight.git
+cd sunlight
+sudo bash install-sunshine.sh
+```
+
+インストーラはSunshine、仮想ディスプレイ用ヘルパー、ピン留めされた`libvirtualhid`入力ブローカー、Sunshineの設定、およびLaunchAgentsをインストールします。その後、以下の2つの理由で一時停止します。
+
+1. macOSが求めたときに画面収録とアクセシビリティを許可します。
+2. インストーラをSunshine Web UIのペアリングプロンプトで待機させたままにします。
+
+このターミナルは開いたままにしてください。インストーラは、以下のTCCおよびペアリングのプロンプトを待機しています。閉じるとスクリプトにSIGHUPが送られ、最終的な状態の同期と再起動がスキップされます。誤って閉じた場合は、`sudo bash install-sunshine.sh`を再実行してください。**Mac Studioはまだ再起動しないでください。** LaunchAgentsは直ちに起動します。再起動が必要なのは、インストール完了後のコールドブート受け入れ確認を行うときだけです。
+
+### 2. MacBook Pro（クライアント）
+
+MacBook Proでターミナルを開き、次を実行してください。
+
+```bash
+git clone https://github.com/t-kawata/sunlight.git
+cd sunlight
+bash setup-sunlight.sh
+~/.local/bin/sunlight
+```
+
+`setup-sunlight.sh`はビルドツールをインストールし、ピン留めされた`vendor/moonlight-common-c`サブモジュールを初期化し、テストを実行し、リリースビルドされたクライアントをビルドし、`~/.local/bin/sunlight`にインストールします。**別途`cargo build`を実行する必要はありません。**
+
+クライアントはローカルネットワークをスキャンし、ホストの一覧を表示します。SpaceキーでMac Studioを選択し、Enterキーを押してください。次が表示されます。
+
+```text
+Open https://<Mac-Studio-IP>:47990 and enter PIN <pin>
+```
+
+そのURLを開き、Sunshine Web UIを作成またはサインインし、PINを入力してペアリングを承認してください。
+
+### 3. サーバーインストールの完了
+
+Mac Studioのターミナルに戻り、ペアリングプロンプトでEnterキーを押してください。インストーラがペアリング状態を同期し、完了します。
+
+クライアントが接続し、フルスクリーンのストリーミングウィンドウを開きます。
+
+### Mac Studioが検出されない場合
+
+チェックインされた例からhostsファイルを作成し、IPを置換してください。
+
+```bash
+cp hosts.example.json hosts.json
+# Mac StudioのIPを hosts.json に記入
+~/.local/bin/sunlight --hosts hosts.json
+```
+
+ファイルはJSON配列です。
+
+```json
+[
+  { "ip": "192.168.1.20", "name": "Mac Studio" },
+  { "ip": "192.168.1.21", "name": "Backup Studio" }
+]
+```
+
+`ip`は必須です。`name`は任意です。`name`が省略された場合は、サーバーのホスト名またはIPが使用されます。
+
+## 日常利用
+
+このセクションは、2回目以降の接続用です。クイックスタートのスクリプトを再実行しないでください。
+
+### 起動と接続
+
+1. **Mac Studio: 何もする必要はありません。** Sunshineと仮想ディスプレイは、Mac Studioの起動時またはユーザーのログイン時にLaunchAgentとして自動的に起動します。クライアントを同じローカルネットワークに接続してください。
+2. **MacBook Pro:** ターミナルを開き、次を実行してください。
+
+   ```bash
+   ~/.local/bin/sunlight
+   ```
+
+   Mac Studioが検出されない場合は、代わりにhostsファイルを使用してください。
+
+   ```bash
+   ~/.local/bin/sunlight --hosts hosts.json
+   ```
+
+3. 矢印キーとSpaceキーで各Mac Studioを選択し、Enterキーを押してください。選択した各サーバーは、独自のフルスクリーンのストリーミングウィンドウで開きます。
+4. キーボードとマウスでMac Studioを通常どおり操作してください。3本指の横スワイプでネイティブSpace間を移動します。
+
+### Spaceの切り替え
+
+- Spaceをスワイプで離れると、そのストリームが停止し、帯域を節約します。
+- 戻ると、ストリームは500ms後に自動的に再接続します。
+- ストリーミングウィンドウを閉じると、そのMac Studioから切断されます。
+
+### MacBook Proクライアントの終了
+
+すべてのストリームを終了するには、すべてのストリーミングウィンドウを閉じ、次に`sunlight`を起動したターミナルでCtrl+Cを押してください。再度接続するには、`~/.local/bin/sunlight`を再実行してください。
+
+## オプション：1台のMacでのローカルE2Eテスト
+
+通常のクライアント／サーバー利用には必要ありません。
+
+```bash
+git clone https://github.com/t-kawata/sunlight.git
+cd sunlight
+bash setup-local-e2e.sh
+```
+
+スクリプトはクライアント、Sunshine、`qtbase`、およびピン留めされた`libvirtualhid`ブローカーを準備し、必要に応じてmacOSの許可をリクエストし、ループバックE2Eスイート全体を実行します。Sunshineはテスト中のみ起動し、終了時に停止します。`setup-local-e2e.sh`はSunshineをデーモン化しません。
+
+仮想ディスプレイはテスト中、macOSのメインディスプレイに昇格されます。これにより、注入されたマウス座標が対象ウィンドウに到達します。アプリ限定のCoreGraphics設定により、ヘルパーが終了すると元のレイアウトが復元されます。
+
+## 表示される可能性のあるプロンプト
+
+それ以外の処理はすべてスクリプトが担当します。次のプロンプトが表示された場合のみ、それに従ってください。
+
+- **macOS管理者パスワード：** サーバーインストーラと`libvirtualhid`ブローカーのインストールで使用されます。Sunshineサービスのパスワードではありません。
+- **画面収録およびアクセシビリティのダイアログ：** 承認してください。macOSが再起動を必要とすると表示した場合は、ターミナルを再起動し、同じコマンドを再実行してください。
+- **Sunshine Web UIのペアリング：** クライアントが表示したPINを入力し、承認してから、サーバーインストーラでEnterキーを押してください。
+- **HomebrewまたはXcode Command Line Toolsが見つからない場合：** スクリプトは停止し、実行すべき1つのインストールコマンドを表示します。それを実行し、同じスクリプトを再実行してください。
+
+手動でのDMGダウンロード、システム設定の操作、launchdコマンド、またはSunshineサービスのセットアップは必要ありません。許可を再リクエストする必要がある場合は、次を実行してください。
+
+```bash
+bash setup-local-e2e.sh --request-tcc
+```
+
+## スクリプトがインストールするもの
+
+- クライアントセットアップはRust、Xcode Command Line Tools、Homebrew、`cmake`、`openssl@3`、`pkg-config`をインストールし、リリースクライアントをビルドし、テストを実行します。
+- サーバーセットアップはSunshine、仮想ディスプレイ用ヘルパー、SunshineのLaunchAgents、およびLizardByteの`libvirtualhid`ブローカーをインストールします。
+- ローカルE2EセットアップはSunshine、`qtbase`、および同じブローカーをインストールし、テストスイートを実行します。
+
+ブローカーはローカルパスからではなく、ピン留めされたリリースから取得されます。
+
+- バージョン：`v2026.1209.17.19`
+- URL：`https://github.com/LizardByte/libvirtualhid/releases/download/v2026.1209.17.19/libvirtualhid-macOS-universal.dmg`
+- SHA-256：`ca7c5afecdc3109756376db3d980408d5c6ea7426ed8fa7be15f9d94441fc16e`
+
+バンドルは`~/Library/Caches/sunlight`配下にキャッシュされ、SHA-256で検証され、読み取り専用でマウントされます。インストールせずに事前に取得または監査するには、次のコマンドを実行してください。
+
+```bash
+bash setup-local-e2e.sh --download-only
+```
+
+`libvirtualhid`のマシンライセンスは仮想ゲームパッドに必要です。Sunlightが使用するキーボードとマウスの経路では、このライセンスは必要ありません。
+
+## 手動ビルドとテスト
+
+開発専用です。通常のセットアップでは上記のスクリプトを使用してください。
+
+```bash
+git submodule update --init --recursive
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --all-targets --locked
+bash tests/test_installer_logic.sh
+cargo build --release --locked
+```
+
+実際のループバックE2Eテストは、ローカルのSunshine、仮想ディスプレイ、ブローカー、およびTCCの状態を必要とするため、`#[ignore]`が付けられています。
+
+```bash
+cargo test --test e2e_contract -- --ignored
+```
+
+## アーキテクチャ
+
+- **Mac Studio:** Sunshineと、リポジトリにチェックインされたCGVirtualDisplayヘルパー。
+- **MacBook Pro:** `sunlight`はmDNSまたはhosts JSONを使用してホストを検出し、GameStreamの5フェーズを通じてペアリングし、選択されたホストごとに1つのネイティブフルスクリーンSpaceを開きます。
+- **オクルージョン：** スワイプで離れたSpaceは`LiStopConnection`を停止します。戻ると500msのリトライループが開始します。
+
+E2Eハーネスは、開始したすべてのプロセスを所有します。再起動されたSunshineインスタンスはPIDファイルを通じて終了され、`/tmp/sunlight-e2e.*`配下のテスト設定パスにのみマッチし、本番のSunshineプロセスには決してマッチしません。TCCの同意は、SIPがTCCデータベースを保護しているため、プログラムでは付与できません。スクリプトはシステムダイアログをリクエストし、結果を検出して待機します。
+
+## コールドブート受け入れ基準（C-03b）
+
+LoginWindow（uid 0）のScreenCaptureKitとアクセシビリティは、macOS TCCのゲートです。ユニットテストでグリーンと主張することはできません。
+
+1. モニターやキーボードを取り付けずにMac Studioを再起動します。
+2. ログイン前にMacBook Proから接続します。
+3. ログイン画面がストリーミングされ、ログインが完了し、クライアントが500msのリトライループ内で復旧すれば合格です。
+4. OSがuid 0でのキャプチャを拒否する場合は、画面収録とアクセシビリティについてMDM PPPCを展開するか、自動ログインを有効にしてください。
