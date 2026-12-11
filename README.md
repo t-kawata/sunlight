@@ -137,6 +137,31 @@ To end all streams, close every stream window, then press Ctrl+C in the
 terminal that launched `sunlight`. To connect again, run
 `~/.local/bin/sunlight` again.
 
+### Stream quality
+
+The defaults are 30 fps and 5 Mbps. Change them on the MacBook Pro with
+`-f/--fps` and `-b/--bitrate`:
+
+```bash
+~/.local/bin/sunlight -f 60 -b 15
+~/.local/bin/sunlight -f 20 -b 2
+```
+
+`-f` accepts 10-120 fps. `-b` accepts 1-50 Mbps and applies to every selected
+host.
+
+Practical ranges at 1920×1080:
+
+| Use | Settings | Experience |
+|---|---|---|
+| Normal operation | 30 fps / 5 Mbps | Fully practical |
+| Weak network | 20-30 fps / 2-3 Mbps | Readable, but text is soft |
+| Viewing only | 10 fps / 1 Mbps | Usable, but controls feel delayed |
+| Below 10 fps or 1 Mbps | Not recommended | Crushed text and IDR stalls |
+
+Lowering fps alone saves little bandwidth. On a weak network, lower `-b`
+first and add a lower `-f` only when motion matters less than stability.
+
 ## Optional: local E2E test on one Mac
 
 This is not needed for normal client/server use.

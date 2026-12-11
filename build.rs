@@ -19,6 +19,11 @@ fn main() {
         std::process::exit(1);
     }
 
+    let version_path = manifest_dir.join("VERSION.json");
+    let release_version = read_release_version(&version_path);
+    println!("cargo:rustc-env=SUNLIGHT_VERSION={release_version}");
+    println!("cargo:rerun-if-changed={}", version_path.display());
+
     println!("cargo:rerun-if-changed={}", header.display());
     println!(
         "cargo:rerun-if-changed={}",
@@ -65,6 +70,36 @@ fn main() {
         eprintln!("Failed to write limelight_bindings.rs: {error}");
         std::process::exit(1);
     }
+}
+
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+fn read_release_version(version_path: &Path) -> String {
+    let Ok(content) = std::fs::read_to_string(version_path) else {
+        eprintln!(
+            "VERSION.json could not be read at {}",
+            version_path.display()
+        );
+        std::process::exit(1);
+    };
+
+    let Some(version) = content
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim().trim_matches(',');
+            trimmed
+                .strip_prefix("\"version\"")
+                .and_then(|rest| rest.trim_start().strip_prefix(':'))
+                .map(str::trim)
+                .and_then(|value| value.strip_prefix('"'))
+                .and_then(|value| value.strip_suffix('"'))
+        })
+        .filter(|value| !value.is_empty())
+    else {
+        eprintln!("VERSION.json does not contain a non-empty version");
+        std::process::exit(1);
+    };
+
+    version.to_string()
 }
 
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.

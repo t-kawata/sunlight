@@ -26,8 +26,32 @@ pub const FRAME_TICK: Duration = Duration::from_millis(16);
 pub const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 pub const STREAM_WIDTH: u32 = 1920;
 pub const STREAM_HEIGHT: u32 = 1080;
-pub const STREAM_FPS: u32 = 60;
-pub const STREAM_BITRATE_KBPS: i32 = 15_000;
+pub const STREAM_FPS: u32 = 30;
+pub const STREAM_BITRATE_KBPS: i32 = 5_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamSettings {
+    pub fps: u32,
+    pub bitrate_kbps: i32,
+}
+
+impl StreamSettings {
+    pub fn new(fps: u32, bitrate_mbps: u32) -> Self {
+        Self {
+            fps,
+            bitrate_kbps: (bitrate_mbps * 1_000) as i32,
+        }
+    }
+}
+
+impl Default for StreamSettings {
+    fn default() -> Self {
+        Self {
+            fps: STREAM_FPS,
+            bitrate_kbps: STREAM_BITRATE_KBPS,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -138,6 +162,7 @@ async fn build_stream_params(
     identity: ClientIdentity,
     width: u32,
     height: u32,
+    settings: StreamSettings,
 ) -> Result<StreamParams, String> {
     let endpoint = HostEndpoint::new(host.clone());
     let trust = match identity.pinned_server_certificate(&host) {
@@ -156,7 +181,7 @@ async fn build_stream_params(
         &trust,
         width,
         height,
-        STREAM_FPS,
+        settings.fps,
         info.current_game,
     )
     .await
@@ -169,8 +194,8 @@ async fn build_stream_params(
         server_codec_mode_support: info.server_codec_mode_support as i32,
         width: width as i32,
         height: height as i32,
-        fps: STREAM_FPS as i32,
-        bitrate_kbps: STREAM_BITRATE_KBPS,
+        fps: settings.fps as i32,
+        bitrate_kbps: settings.bitrate_kbps,
         rikey: launch.rikey,
         rikey_id: launch.rikey_id as i32,
     })
@@ -190,6 +215,7 @@ struct WorkerApp {
     scroll: ScrollCoalescer,
     stream_width: u32,
     stream_height: u32,
+    stream_settings: StreamSettings,
     params_tx: UnboundedSender<Result<StreamParams, String>>,
     params_rx: UnboundedReceiver<Result<StreamParams, String>>,
     fetch_pending: bool,
@@ -203,6 +229,7 @@ impl WorkerApp {
         host_ip: String,
         label: String,
         identity: ClientIdentity,
+        stream_settings: StreamSettings,
     ) -> Result<Self, String> {
         let (params_tx, params_rx) = unbounded_channel();
         Ok(Self {
@@ -218,6 +245,7 @@ impl WorkerApp {
             scroll: ScrollCoalescer::new(),
             stream_width: STREAM_WIDTH,
             stream_height: STREAM_HEIGHT,
+            stream_settings,
             params_tx,
             params_rx,
             fetch_pending: false,
@@ -242,8 +270,9 @@ impl WorkerApp {
         let sender = self.params_tx.clone();
         let width = self.stream_width;
         let height = self.stream_height;
+        let settings = self.stream_settings;
         runtime.spawn(async move {
-            let result = build_stream_params(host, identity, width, height).await;
+            let result = build_stream_params(host, identity, width, height, settings).await;
             let _ = sender.send(result);
         });
     }
@@ -439,10 +468,11 @@ pub fn run_window_worker(
     host_ip: String,
     label: String,
     identity: ClientIdentity,
+    stream_settings: StreamSettings,
 ) -> Result<(), String> {
     crate::telemetry::init();
     let event_loop = EventLoop::new().map_err(|error| format!("EventLoop init: {error}"))?;
-    let mut app = WorkerApp::new(runtime, host_ip, label, identity)?;
+    let mut app = WorkerApp::new(runtime, host_ip, label, identity, stream_settings)?;
     event_loop
         .run_app(&mut app)
         .map_err(|error| format!("EventLoop run: {error}"))

@@ -56,7 +56,14 @@ fn run() -> Result<(), String> {
             .ip
             .ok_or_else(|| "--ip is required with --window-worker".to_string())?;
         let name = cli.name.unwrap_or_else(|| ip.clone());
-        return app::run_window_worker(runtime.handle().clone(), ip, name, identity);
+        let stream_settings = app::StreamSettings::new(cli.fps, cli.bitrate_mbps);
+        return app::run_window_worker(
+            runtime.handle().clone(),
+            ip,
+            name,
+            identity,
+            stream_settings,
+        );
     }
 
     println!("Scanning LAN and probing configured hosts...");
@@ -81,7 +88,12 @@ fn run() -> Result<(), String> {
     }
 
     pair_selected_hosts(&runtime, &mut identity, &config_dir, &selected)?;
-    spawn_workers(&selected, cli.config_dir.as_deref())?;
+    spawn_workers(
+        &selected,
+        cli.config_dir.as_deref(),
+        cli.fps,
+        cli.bitrate_mbps,
+    )?;
     Ok(())
 }
 
@@ -119,12 +131,14 @@ fn pair_selected_hosts(
 fn spawn_workers(
     hosts: &[DiscoveredHost],
     config_dir: Option<&std::path::Path>,
+    fps: u32,
+    bitrate_mbps: u32,
 ) -> Result<(), String> {
     let executable =
         std::env::current_exe().map_err(|error| format!("failed to locate executable: {error}"))?;
     for host in hosts {
         println!("Launching worker for {} ({})...", host.label, host.ip);
-        let mut command = build_worker_command(&executable, host, config_dir);
+        let mut command = build_worker_command(&executable, host, config_dir, fps, bitrate_mbps);
         command
             .spawn()
             .map_err(|error| format!("failed to spawn worker for {}: {error}", host.ip))?;
