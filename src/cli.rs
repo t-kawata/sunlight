@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use clap::Parser;
+use clap::{ArgAction, Parser};
 
 use crate::discovery::DiscoveredHost;
 
@@ -9,6 +9,7 @@ use crate::discovery::DiscoveredHost;
 #[command(
     name = "sunlight",
     version = env!("SUNLIGHT_VERSION"),
+    disable_version_flag = true,
     about = "Zero-dongle multi-Space Moonlight client for headless Mac Studio fleets"
 )]
 pub struct Cli {
@@ -63,6 +64,10 @@ pub struct Cli {
     /// Command that restarts Sunshine while the E2E controller keeps running
     #[arg(long)]
     pub e2e_restart_cmd: Option<String>,
+
+    /// Print the Sunlight version and exit
+    #[arg(short = 'v', long = "version", action = ArgAction::Version, help = "Print version")]
+    pub version_flag: Option<bool>,
 }
 
 pub fn worker_arguments(host: &DiscoveredHost, fps: u32, bitrate_mbps: u32) -> Vec<String> {
@@ -156,6 +161,18 @@ mod tests {
         assert_eq!(worker.ip.as_deref(), Some("10.0.0.2"));
         assert_eq!(worker.fps, 24);
         assert_eq!(worker.bitrate_mbps, 3);
+    }
+
+    // @verifies C009
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c009_short_and_long_version_flags_print_the_version() {
+        for flag in ["-v", "--version"] {
+            let result = Cli::try_parse_from(["sunlight", flag]);
+            let error = result.expect_err("the version flag must stop parsing");
+            assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
+            assert!(error.to_string().contains("sunlight "));
+        }
     }
 
     // @verifies C009
