@@ -7,7 +7,7 @@ use crate::discovery::DiscoveredHost;
 
 #[derive(Debug, Parser, Clone)]
 #[command(
-    name = "sunlight-client",
+    name = "sunlight",
     version,
     about = "Zero-dongle multi-Space Moonlight client for headless Mac Studio fleets"
 )]
@@ -94,7 +94,7 @@ mod tests {
             server_hostname: "studio".to_string(),
             paired: true,
         };
-        let command = build_worker_command(Path::new("/tmp/sunlight-client"), &host, None);
+        let command = build_worker_command(Path::new("/tmp/sunlight"), &host, None);
         let arguments: Vec<String> = command
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
@@ -109,19 +109,13 @@ mod tests {
     #[test]
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn c009_cli_parses_worker_and_launch_flags() {
-        let cli = Cli::parse_from([
-            "sunlight-client",
-            "--hosts",
-            "hosts.json",
-            "--scan-ms",
-            "500",
-        ]);
+        let cli = Cli::parse_from(["sunlight", "--hosts", "hosts.json", "--scan-ms", "500"]);
         assert_eq!(cli.hosts, Some(PathBuf::from("hosts.json")));
         assert_eq!(cli.scan_ms, 500);
         assert!(!cli.window_worker);
 
         let worker = Cli::parse_from([
-            "sunlight-client",
+            "sunlight",
             "--window-worker",
             "--ip",
             "10.0.0.2",

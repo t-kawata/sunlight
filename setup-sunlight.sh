@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
 MOONLIGHT_SUBMODULE="vendor/moonlight-common-c"
-CLIENT_BINARY_NAME="sunlight-client"
+CLIENT_BINARY_NAME="sunlight"
 DEFAULT_PREFIX="${HOME}/.local/bin"
 CLIENT_CONFIG_DIR="${HOME}/Library/Application Support/sunlight-client"
 BREW_PACKAGES=(cmake openssl@3 pkg-config)
@@ -107,6 +107,15 @@ require_xcode_tools() {
 }
 
 require_homebrew() {
+  if ! command -v brew >/dev/null 2>&1; then
+    local candidate
+    for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+      if [[ -x "${candidate}" ]]; then
+        eval "$("${candidate}" shellenv)"
+        break
+      fi
+    done
+  fi
   command -v brew >/dev/null 2>&1 ||
     fail "Homebrew is required; install it from https://brew.sh and rerun"
 }
@@ -179,6 +188,7 @@ install_client_binary() {
   log "Installing ${CLIENT_BINARY_NAME} into ${PREFIX}"
   mkdir -p "${PREFIX}"
   install -m 0755 "target/release/${CLIENT_BINARY_NAME}" "${PREFIX}/${CLIENT_BINARY_NAME}"
+  rm -f "${PREFIX}/sunlight-client"
 }
 
 prepare_client_config_directory() {

@@ -153,7 +153,7 @@ curl -sS -m 10 -k "http://127.0.0.1:47989/serverinfo" | grep -q '<root status_co
 }
 
 echo "==> Running the client E2E and proving same-controller restart"
-./target/release/sunlight-client \
+./target/release/sunlight \
   --e2e-verify 127.0.0.1 \
   --e2e-admin-user testuser \
   --e2e-admin-pass testpass \

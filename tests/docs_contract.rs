@@ -39,6 +39,11 @@ fn c018_documentation_and_scripts_have_no_markdown_autolinks() {
     }
 
     let hosts_text = fs::read_to_string("hosts.example.json").expect("hosts example");
+    let readme = fs::read_to_string("README.md").expect("README");
+    assert!(
+        !readme.contains("~/.local/bin/sunlight-client"),
+        "README still documents the removed sunlight-client binary"
+    );
     let hosts: serde_json::Value =
         serde_json::from_str(&hosts_text).expect("hosts.example.json must be valid JSON");
     let entries = hosts.as_array().expect("hosts example must be an array");

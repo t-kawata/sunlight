@@ -10,6 +10,7 @@ fn c018_client_setup_is_non_root_and_does_not_manage_sunshine() {
         "cargo build --release",
         "cargo test",
         "vendor/moonlight-common-c",
+        "CLIENT_BINARY_NAME=\"sunlight\"",
         "Library/Application Support/sunlight-client",
         "--check",
     ] {

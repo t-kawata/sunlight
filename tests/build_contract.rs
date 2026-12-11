@@ -8,6 +8,9 @@ fn c001_build_and_dependency_contract() {
     let manifest = include_str!("../Cargo.toml");
     assert!(manifest.contains("font8x8 = \"0.3.1\""));
     assert!(manifest.contains("edition = \"2024\""));
+    assert!(manifest.contains("[[bin]]"));
+    assert!(manifest.contains("name = \"sunlight\""));
+    assert!(manifest.contains("path = \"src/main.rs\""));
 
     let key = [0x11u8; 16];
     let cipher = Aes128::new((&key).into());

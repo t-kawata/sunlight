@@ -3,53 +3,112 @@
 Sunlight streams a headless Mac Studio to a MacBook Pro through Sunshine and
 Moonlight-compatible streaming.
 
-## Quick start
+## Quick Start
 
-Run the script for the machine you are on. No other setup steps are required.
+### 0. One-time prerequisites on each Mac
 
-| Machine | Command |
-|---|---|
-| MacBook Pro client | `bash setup-sunlight.sh` |
-| Mac Studio server | `sudo bash install-sunshine.sh` |
-| This Mac, local E2E test | `bash setup-local-e2e.sh` |
-
-The scripts are idempotent. Re-run the same command to repair or verify an
-installation.
-
-### MacBook Pro client
+Skip this block if Xcode Command Line Tools and Homebrew are already installed.
 
 ```bash
-bash setup-sunlight.sh
+xcode-select --install
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ```
 
-The script installs the build tools, initializes the pinned
-`vendor/moonlight-common-c` submodule, runs formatting, clippy, all tests, the
-installer tests, builds the release client, installs
-`~/.local/bin/sunlight-client`, and creates the client identity directory. It
-does not install Sunshine, does not use sudo, and does not create launchd jobs.
+Wait for the Xcode installer to finish before continuing. The setup scripts
+install their own Rust and build dependencies; this block only installs Xcode
+Command Line Tools and Homebrew.
 
-### Mac Studio server
+### 1. Mac Studio (server)
+
+Open a terminal on the Mac Studio and run:
 
 ```bash
+git clone https://github.com/t-kawata/sunlight.git
+cd sunlight
 sudo bash install-sunshine.sh
 ```
 
-The script installs Homebrew Sunshine, the virtual display helper, the pinned
+The installer installs Sunshine, the virtual display helper, the pinned
 `libvirtualhid` input broker, Sunshine configuration, and the LaunchAgents. It
-prompts for the macOS permission and PIN pairing steps. It does not daemonize
-Sunshine on a client Mac.
+then pauses for two things:
 
-### This Mac: local E2E
+1. Grant Screen Recording and Accessibility when macOS asks.
+2. Leave the installer waiting at the Sunshine Web UI pairing prompt.
+
+Do not close this terminal. Continue on the MacBook Pro.
+
+### 2. MacBook Pro (client)
+
+On the MacBook Pro, open a terminal and run:
 
 ```bash
+git clone https://github.com/t-kawata/sunlight.git
+cd sunlight
+bash setup-sunlight.sh
+~/.local/bin/sunlight
+```
+
+`setup-sunlight.sh` installs the build tools, initializes the pinned
+`vendor/moonlight-common-c` submodule, runs the tests, builds the release
+client, and installs `~/.local/bin/sunlight`. **No separate `cargo
+build` is needed.**
+
+The client scans the local network and shows a host list. Select the Mac
+Studio with Space and press Enter. It prints:
+
+```text
+Open https://<Mac-Studio-IP>:47990 and enter PIN <pin>
+```
+
+Open that URL, create or sign in to the Sunshine Web UI, enter the PIN, and
+approve the pairing.
+
+### 3. Finish the server installation
+
+Return to the Mac Studio terminal and press Enter at the pairing prompt. The
+installer syncs the paired state and completes.
+
+The client connects and opens a fullscreen stream window. From then on:
+
+- **Mac Studio:** Sunshine starts automatically as a LaunchAgent. Do nothing.
+- **MacBook Pro:** run `~/.local/bin/sunlight`.
+
+### If the Mac Studio is not discovered
+
+Create a hosts file from the checked-in example and replace the IP:
+
+```bash
+cp hosts.example.json hosts.json
+# edit hosts.json with the Mac Studio IP
+~/.local/bin/sunlight --hosts hosts.json
+```
+
+The file is a JSON array:
+
+```json
+[
+  { "ip": "192.168.1.20", "name": "Mac Studio" },
+  { "ip": "192.168.1.21", "name": "Backup Studio" }
+]
+```
+
+`ip` is required. `name` is optional. If `name` is omitted, the server hostname
+or IP is used.
+
+## Optional: local E2E test on one Mac
+
+This is not needed for normal client/server use.
+
+```bash
+git clone https://github.com/t-kawata/sunlight.git
+cd sunlight
 bash setup-local-e2e.sh
 ```
 
-The script verifies the client, installs Sunshine and `qtbase` if missing,
-ensures the pinned `libvirtualhid` input broker is installed and running,
-requests the macOS permissions if needed, and then runs the full loopback E2E
-suite. If the client is not built yet, it runs `setup-sunlight.sh` first. It
-starts Sunshine only for the duration of the test and stops it on exit.
+The script prepares the client, Sunshine, `qtbase`, and the pinned
+`libvirtualhid` broker, requests macOS permissions if needed, and runs the full
+loopback E2E suite. It starts Sunshine only for the test and stops it on exit.
 `setup-local-e2e.sh` does not daemonize Sunshine.
 
 The virtual display is promoted to the macOS main display for the test so
@@ -60,14 +119,13 @@ configuration restores the original layout when the helper exits.
 
 The scripts handle everything else. Follow these prompts only when they appear:
 
-- **macOS administrator password:** asked once by the server installer or by
-  the local E2E broker installation. The password is for `libvirtualhid`, not
-  for Sunshine.
+- **macOS administrator password:** used by the server installer and by the
+  `libvirtualhid` broker installation. It is not a Sunshine service password.
 - **Screen Recording and Accessibility dialogs:** approve them. If macOS says a
   restart is required, restart the terminal and run the same command again.
-- **Sunshine Web UI pairing:** complete the PIN pairing in the browser, then
-  press Enter in the server installer.
-- **Homebrew or Xcode Command Line Tools missing:** the script stops and prints
+- **Sunshine Web UI pairing:** enter the PIN printed by the client, approve it,
+  then press Enter in the server installer.
+- **Homebrew or Xcode Command Line Tools missing:** the scripts stop and print
   the one install command to run. Run it, then rerun the same script.
 
 No manual DMG download, System Settings navigation, launchd commands, or
@@ -126,7 +184,7 @@ cargo test --test e2e_contract -- --ignored
 ## Architecture
 
 - **Mac Studio:** Sunshine plus a checked-in CGVirtualDisplay helper.
-- **MacBook Pro:** `sunlight-client` discovers hosts with mDNS or a hosts JSON,
+- **MacBook Pro:** `sunlight` discovers hosts with mDNS or a hosts JSON,
   pairs through the five GameStream phases, and opens one native fullscreen
   Space per selected host.
 - **Occlusion:** a swiped-away Space stops `LiStopConnection`; returning starts
@@ -152,30 +210,10 @@ They cannot be claimed green by a unit test:
 
 ## Daily use
 
-mDNS discovery works without a file:
-
 ```bash
-~/.local/bin/sunlight-client
+~/.local/bin/sunlight
+~/.local/bin/sunlight --hosts hosts.json
 ```
 
-To pin specific servers or give them labels, create `hosts.example.json` (or any
-path) as a JSON array:
-
-```json
-[
-  { "ip": "192.168.1.20", "name": "Mac Studio" },
-  { "ip": "192.168.1.21", "name": "Backup Studio" }
-]
-```
-
-`ip` is required. `name` is optional; when omitted, the server hostname is used,
-and if that is also empty, the IP is used. Then run:
-
-```bash
-~/.local/bin/sunlight-client --hosts hosts.example.json
-```
-
-A checked-in example is available at `hosts.example.json`. Replace the example
-IPs with the Mac Studio addresses. Use the arrow keys and Space to select hosts,
-press Enter, and navigate the native Spaces with a three-finger horizontal
-swipe.
+Use the arrow keys and Space to select hosts, press Enter, and navigate the
+native Spaces with a three-finger horizontal swipe.

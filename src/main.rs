@@ -16,7 +16,7 @@ use sunlight_client::{app, telemetry};
 fn main() {
     telemetry::init();
     if let Err(error) = run() {
-        eprintln!("sunlight-client: {error}");
+        eprintln!("sunlight: {error}");
         std::process::exit(1);
     }
 }

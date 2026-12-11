@@ -102,6 +102,15 @@ require_macos() {
 }
 
 require_homebrew() {
+  if ! command -v brew >/dev/null 2>&1; then
+    local candidate
+    for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+      if [[ -x "${candidate}" ]]; then
+        eval "$("${candidate}" shellenv)"
+        break
+      fi
+    done
+  fi
   command -v brew >/dev/null 2>&1 ||
     fail "Homebrew is required; install it from https://brew.sh and rerun"
 }
@@ -113,13 +122,13 @@ require_non_root() {
 }
 
 assert_client_binary() {
-  if [[ ! -x "${SCRIPT_DIR}/target/release/sunlight-client" ]]; then
+  if [[ ! -x "${SCRIPT_DIR}/target/release/sunlight" ]]; then
     fail "client binary is missing; run ./setup-sunlight.sh first"
   fi
 }
 
 ensure_client_binary() {
-  if [[ -x "${SCRIPT_DIR}/target/release/sunlight-client" ]]; then
+  if [[ -x "${SCRIPT_DIR}/target/release/sunlight" ]]; then
     return
   fi
   log "Client binary is missing; running the client setup first"
