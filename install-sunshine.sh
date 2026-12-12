@@ -213,7 +213,10 @@ ensure_japanese_input() {
   # keeps the old binding otherwise, so a written-but-inactive hotkey left
   # Control+Space dead on a real Mac Studio. Relaunching the agent makes the
   # new binding take effect without a logout.
-  sudo -u "${target_user}" killall TextInputMenuAgent 2>/dev/null || true
+  # `killall` leaves this agent stopped (verified on this Mac: it does not
+  # respawn), so use launchd kickstart instead, which restarts it in place.
+  sudo -u "${target_user}" launchctl kickstart -k \
+    "gui/$(sudo -u "${target_user}" id -u)/com.apple.TextInputMenuAgent" 2>/dev/null || true
   sleep 1
 }
 

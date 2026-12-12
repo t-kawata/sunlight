@@ -380,6 +380,31 @@ pub fn japanese_input_switch_events_for(
     japanese_input_switch_events(raw_keycode)
 }
 
+/// Describes how one key event was routed, for runtime diagnostics.
+///
+/// The description names the path taken (`kana chord`, `VK ...`, or
+/// `dropped`) so an operator can tell from a single log line whether the
+/// kana key reached the dispatcher at all.
+pub fn describe_key_event(
+    physical_key: PhysicalKey,
+    logical_key: &Key,
+    is_pressed: bool,
+) -> String {
+    let switch = japanese_input_switch_events_for(physical_key, logical_key);
+    match switch {
+        Some(events) if is_pressed => format!("kana chord: {} synthetic events", events.len()),
+        Some(_) => "kana chord release swallowed".to_string(),
+        None => match resolve_key_to_win32_vk(physical_key, logical_key) {
+            Some(vk) => format!(
+                "VK {:#06x} {}",
+                vk as u16,
+                if is_pressed { "press" } else { "release" }
+            ),
+            None => format!("dropped: physical={physical_key:?} logical={logical_key:?}"),
+        },
+    }
+}
+
 /// Converts a horizontal swipe delta into a browser navigation direction.
 ///
 /// WebKit decides history direction from the sign of the horizontal wheel
@@ -942,6 +967,22 @@ mod tests {
         assert!(is_japanese_input_switch_code(KeyCode::Lang1));
         assert!(is_japanese_input_switch_code(KeyCode::Lang2));
         assert!(!is_japanese_input_switch_code(KeyCode::KeyA));
+        assert!(
+            describe_key_event(
+                PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x68)),
+                &Key::Unidentified(NativeKey::MacOS(0x68)),
+                true,
+            )
+            .contains("kana chord")
+        );
+        assert!(
+            describe_key_event(
+                PhysicalKey::Code(KeyCode::KeyA),
+                &Key::Character("a".into()),
+                true,
+            )
+            .contains("VK")
+        );
         let classified_kana = japanese_input_switch_events_for(
             PhysicalKey::Code(KeyCode::KanaMode),
             &Key::Named(winit::keyboard::NamedKey::Alt),

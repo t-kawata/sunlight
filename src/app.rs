@@ -13,9 +13,9 @@ use winit::window::{Window, WindowId};
 use crate::identity::ClientIdentity;
 use crate::input::{
     GestureOutput, KEY_PRESS_ACTION, KEY_RELEASE_ACTION, MODIFIER_EXTENDED, TrackpadGestureRouter,
-    browser_navigation_key_events, is_extended_key, japanese_input_switch_events_for,
-    modifiers_to_limelight, mouse_button_to_limelight, normalize_cursor_position,
-    resolve_key_to_win32_vk,
+    browser_navigation_key_events, describe_key_event, is_extended_key,
+    japanese_input_switch_events_for, modifiers_to_limelight, mouse_button_to_limelight,
+    normalize_cursor_position, resolve_key_to_win32_vk,
 };
 use crate::macos_window::{configure_stream_input, enter_native_macos_fullscreen};
 use crate::render::{DecodeOutcome, VideoRenderer};
@@ -551,6 +551,14 @@ impl ApplicationHandler for WorkerApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                log::info!(
+                    "keyboard event: {}",
+                    describe_key_event(
+                        event.physical_key,
+                        &event.logical_key,
+                        event.state == ElementState::Pressed
+                    )
+                );
                 let switch_events =
                     japanese_input_switch_events_for(event.physical_key, &event.logical_key);
                 if event.state == ElementState::Pressed
