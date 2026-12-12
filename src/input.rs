@@ -334,13 +334,55 @@ fn input_source_switch_events() -> [BrowserNavigationKeyEvent; 4] {
 /// Japanese) returns to alphanumeric from either state.
 pub fn japanese_input_switch_events(macos_key_code: u16) -> Option<Vec<BrowserNavigationKeyEvent>> {
     match macos_key_code {
-        MACOS_JIS_KANA_KEYCODE => Some(input_source_switch_events().to_vec()),
-        MACOS_JIS_EISU_KEYCODE => {
-            let mut events = input_source_switch_events().to_vec();
-            events.extend_from_slice(&input_source_switch_events());
-            Some(events)
+        MACOS_JIS_KANA_KEYCODE | MACOS_JIS_EISU_KEYCODE => {
+            Some(input_source_switch_events().to_vec())
         }
         _ => None,
+    }
+}
+
+/// Sends the input-source switch once per physical key press.
+///
+/// While the client's own input method owns the kana key it consumes the
+/// key-down, so only the key-up reaches the client. Tracking the press lets
+/// the release fire the switch when that happens, without switching twice
+/// when both arrive.
+#[derive(Debug, Default)]
+pub struct KanaSwitch {
+    kana_pressed: bool,
+    eisu_pressed: bool,
+}
+
+impl KanaSwitch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the chord to send for one JIS key transition, if any.
+    pub fn on_event(
+        &mut self,
+        macos_key_code: u16,
+        is_pressed: bool,
+    ) -> Option<Vec<BrowserNavigationKeyEvent>> {
+        let pressed_flag = match macos_key_code {
+            MACOS_JIS_KANA_KEYCODE => &mut self.kana_pressed,
+            MACOS_JIS_EISU_KEYCODE => &mut self.eisu_pressed,
+            _ => return None,
+        };
+        if is_pressed {
+            *pressed_flag = true;
+            return japanese_input_switch_events(macos_key_code);
+        }
+        if *pressed_flag {
+            // The press already switched; this release is its tail.
+            *pressed_flag = false;
+            return None;
+        }
+        // The client input method swallowed the press, so the release is the
+        // first event we see for this physical press. Mark it as consumed so
+        // a duplicated release cannot switch a second time.
+        *pressed_flag = true;
+        japanese_input_switch_events(macos_key_code)
     }
 }
 
@@ -951,14 +993,13 @@ mod tests {
         assert_eq!(kana[3].action, KEY_RELEASE_ACTION);
         assert_eq!(kana[3].modifiers, 0);
 
+        // A host with two input sources switches source on one chord, so the
+        // eisu key toggles once rather than twice.
         let eisu = japanese_input_switch_events(0x66).expect("eisu mapping");
-        assert_eq!(eisu.len(), 8);
+        assert_eq!(eisu.len(), 4);
         assert_eq!(eisu[1].vk, (0x8000u16 | 0x20) as i16);
-        assert_eq!(eisu[4].vk, (0x8000u16 | 0xA2) as i16);
-        assert_eq!(eisu[5].action, KEY_PRESS_ACTION);
-        assert_eq!(eisu[5].modifiers, MODIFIER_CTRL);
-        assert_eq!(eisu[6].vk, (0x8000u16 | 0x20) as i16);
-        assert_eq!(eisu[7].action, KEY_RELEASE_ACTION);
+        assert_eq!(eisu[2].action, KEY_RELEASE_ACTION);
+        assert_eq!(eisu[3].action, KEY_RELEASE_ACTION);
 
         assert!(japanese_input_switch_events(0x00).is_none());
         assert!(japanese_input_switch_events(0x5E).is_none());
@@ -994,7 +1035,50 @@ mod tests {
             &Key::Named(winit::keyboard::NamedKey::Alt),
         )
         .expect("classified eisu mapping");
-        assert_eq!(classified_eisu.len(), 8);
+        assert_eq!(classified_eisu.len(), 4);
+    }
+
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c013_kana_switch_survives_a_press_swallowed_by_the_client_ime() {
+        // While the client input method owns the kana key it consumes the
+        // key-down and only the key-up arrives. The switch must still happen
+        // exactly once, on that release.
+        let mut swallowed_press = KanaSwitch::default();
+        assert!(
+            swallowed_press
+                .on_event(MACOS_JIS_KANA_KEYCODE, false)
+                .is_some()
+        );
+        assert!(
+            swallowed_press
+                .on_event(MACOS_JIS_KANA_KEYCODE, false)
+                .is_none(),
+            "a release without a press must switch only once"
+        );
+
+        // A normal press/release pair switches exactly once, on the press.
+        let mut normal = KanaSwitch::default();
+        assert!(
+            normal.on_event(MACOS_JIS_KANA_KEYCODE, true).is_some(),
+            "the press must switch"
+        );
+        assert!(
+            normal.on_event(MACOS_JIS_KANA_KEYCODE, false).is_none(),
+            "the release after a delivered press must not switch again"
+        );
+
+        // Eisu uses the same one-chord toggle.
+        let mut eisu = KanaSwitch::default();
+        assert!(
+            eisu.on_event(MACOS_JIS_EISU_KEYCODE, true).is_some(),
+            "the eisu press must switch"
+        );
+
+        // Unrelated keys never switch.
+        let mut other = KanaSwitch::default();
+        assert!(other.on_event(0x00, true).is_none());
     }
 
     // @verifies C013

@@ -3,6 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VDISPLAY_SOURCE="${SCRIPT_DIR}/installer/macstudio-vdisplay.m"
+INPUT_SELECT_SOURCE="${SCRIPT_DIR}/installer/select-input-source.m"
+INPUT_SELECT_BIN="/usr/local/bin/sunlight-select-input"
 VDISPLAY_PLIST_SOURCE="${SCRIPT_DIR}/installer/com.macstudio.vdisplay.plist"
 SUNSHINE_PLIST_SOURCE="${SCRIPT_DIR}/installer/com.lizardbyte.sunshine.plist"
 VDISPLAY_BIN="/usr/local/bin/macstudio-vdisplay"
@@ -220,6 +222,27 @@ ensure_japanese_input() {
   sleep 1
 }
 
+build_input_select() {
+  local output_binary="$1"
+  /usr/bin/clang -fobjc-arc -framework Carbon \
+    "${INPUT_SELECT_SOURCE}" -o "${output_binary}"
+}
+
+# Puts the host on the alphanumeric layout so the kana key's Control+Space
+# toggle reaches Japanese from a known state. Moonlight streams key
+# positions, so an unpredictable host layout shows up as wrong characters.
+select_alphanumeric_input() {
+  local target_user="$1"
+  if [[ ! -x "${INPUT_SELECT_BIN}" ]]; then
+    return 0
+  fi
+  if sudo -u "${target_user}" "${INPUT_SELECT_BIN}" ABC; then
+    echo "Host input source set to the alphanumeric layout."
+  else
+    echo "WARNING: could not select the ABC input source; the kana key still toggles." >&2
+  fi
+}
+
 write_sunshine_conf() {
   local conf_dir="$1"
   local target_name="$2"
@@ -264,6 +287,10 @@ lint_plists() {
 case "${1:-}" in
   --build-vdisplay-only)
     build_vdisplay_binary "${2:?missing output path}"
+    exit 0
+    ;;
+  --build-input-select-only)
+    build_input_select "${2:?missing output path}"
     exit 0
     ;;
   --write-conf-only)
@@ -349,11 +376,15 @@ mkdir -p /usr/local/bin
 build_vdisplay_binary "${VDISPLAY_BIN}"
 chown root:wheel "${VDISPLAY_BIN}"
 chmod 755 "${VDISPLAY_BIN}"
+build_input_select "${INPUT_SELECT_BIN}"
+chown root:wheel "${INPUT_SELECT_BIN}"
+chmod 755 "${INPUT_SELECT_BIN}"
 
 echo "==> [3/6] Writing Sunshine configuration"
 write_sunshine_conf "${USER_CONF_DIR}" "${TARGET_USER}" "${TARGET_USER}:staff"
 write_sunshine_conf "${ROOT_CONF_DIR}" "${TARGET_USER}" "root:wheel"
 ensure_japanese_input "${TARGET_USER}"
+select_alphanumeric_input "${TARGET_USER}"
 
 echo "==> [4/6] Installing LaunchAgents"
 write_plists "/Library/LaunchAgents"

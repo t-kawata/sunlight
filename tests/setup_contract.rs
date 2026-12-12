@@ -167,6 +167,9 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         // source agent reloads them; without this restart the Mac Studio
         // keeps ignoring Control+Space even though the key was written.
         "TextInputMenuAgent",
+        "select-input-source.m",
+        "sunlight-select-input",
+        "select_alphanumeric_input",
     ] {
         assert!(
             script.contains(required),

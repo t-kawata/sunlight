@@ -12,10 +12,10 @@ use winit::window::{Window, WindowId};
 
 use crate::identity::ClientIdentity;
 use crate::input::{
-    GestureOutput, KEY_PRESS_ACTION, KEY_RELEASE_ACTION, MODIFIER_EXTENDED, TrackpadGestureRouter,
-    browser_navigation_key_events, describe_key_event, is_extended_key,
-    japanese_input_switch_events_for, modifiers_to_limelight, mouse_button_to_limelight,
-    normalize_cursor_position, resolve_key_to_win32_vk,
+    GestureOutput, KEY_PRESS_ACTION, KEY_RELEASE_ACTION, KanaSwitch, MODIFIER_EXTENDED,
+    TrackpadGestureRouter, browser_navigation_key_events, describe_key_event, is_extended_key,
+    modifiers_to_limelight, mouse_button_to_limelight, normalize_cursor_position,
+    raw_macos_keycode_of_event, resolve_key_to_win32_vk,
 };
 use crate::macos_window::{configure_stream_input, enter_native_macos_fullscreen};
 use crate::render::{DecodeOutcome, VideoRenderer};
@@ -236,6 +236,7 @@ struct WorkerApp {
     controller: ConnectionController<LimelightTransport, SystemClock>,
     modifiers: ModifiersState,
     gestures: TrackpadGestureRouter,
+    kana_switch: KanaSwitch,
     stream_width: u32,
     stream_height: u32,
     stream_settings: StreamSettings,
@@ -359,6 +360,7 @@ impl WorkerApp {
             controller: ConnectionController::new(LimelightTransport::new(), SystemClock),
             modifiers: ModifiersState::empty(),
             gestures: TrackpadGestureRouter::new(),
+            kana_switch: KanaSwitch::new(),
             stream_width: STREAM_WIDTH,
             stream_height: STREAM_HEIGHT,
             stream_settings,
@@ -502,6 +504,14 @@ impl ApplicationHandler for WorkerApp {
                     self.request_params(now);
                 }
             }
+            WindowEvent::Ime(_) | WindowEvent::Focused(_) => {
+                // Entering fullscreen and regaining focus can re-enable the
+                // input method, which then consumes the JIS kana key-down.
+                // Re-apply the stream input mode so those keys keep arriving.
+                if let Some(window) = &self.window {
+                    configure_stream_input(window.as_ref());
+                }
+            }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
             }
@@ -560,14 +570,32 @@ impl ApplicationHandler for WorkerApp {
                     )
                 );
                 let switch_events =
-                    japanese_input_switch_events_for(event.physical_key, &event.logical_key);
-                if event.state == ElementState::Pressed
-                    && let Some(switch_events) = switch_events
+                    raw_macos_keycode_of_event(event.physical_key, &event.logical_key).and_then(
+                        |keycode| {
+                            self.kana_switch
+                                .on_event(keycode, event.state == ElementState::Pressed)
+                        },
+                    );
+                let classified_switch_events = if switch_events.is_none()
+                    && let PhysicalKey::Code(code) = event.physical_key
                 {
+                    crate::input::japanese_input_switch_events_for(
+                        event.physical_key,
+                        &event.logical_key,
+                    )
+                    .filter(|_| {
+                        crate::input::is_japanese_input_switch_code(code)
+                            && event.state == ElementState::Pressed
+                    })
+                } else {
+                    None
+                };
+                if let Some(switch_events) = switch_events.or(classified_switch_events) {
                     // A synthetic kana key never switches the host input
                     // source, so the JIS keys are sent as the macOS
-                    // Control+Space chord that does. The key release is
-                    // swallowed: the chord carries its own press and release.
+                    // Control+Space chord that does. The chord carries its
+                    // own press and release, so the original key event is
+                    // swallowed here.
                     for key_event in switch_events {
                         self.controller.transport.send_key(
                             key_event.vk,

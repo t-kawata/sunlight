@@ -8,6 +8,14 @@ echo "==> C-01: build CGVirtualDisplay helper"
 bash install-sunshine.sh --build-vdisplay-only "${TMP_DIR}/vdisplay"
 test -x "${TMP_DIR}/vdisplay"
 
+echo "==> C-01b: build input-source selector"
+bash install-sunshine.sh --build-input-select-only "${TMP_DIR}/select-input"
+test -x "${TMP_DIR}/select-input"
+"${TMP_DIR}/select-input" >/dev/null 2>&1 && {
+  echo "selector without an argument must fail"
+  exit 1
+} || true
+
 echo "==> C-02: idempotent config writer"
 bash install-sunshine.sh --write-conf-only "${TMP_DIR}/conf" alice
 bash install-sunshine.sh --write-conf-only "${TMP_DIR}/conf" alice
