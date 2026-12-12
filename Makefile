@@ -178,6 +178,7 @@ push:
 		scripts/git/prepare-push-master.sh "$(PUSH_SOURCE_BRANCH)" || exit 1; \
 	fi
 	@$(MAKE) --no-print-directory commit
+	bash setup-sunlight.sh
 	git push origin master
 	@if [ "$(PUSH_SOURCE_BRANCH)" != "master" ]; then \
 		scripts/git/delete-merged-branch.sh "$(PUSH_SOURCE_BRANCH)" || exit 1; \
