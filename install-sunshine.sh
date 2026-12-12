@@ -256,6 +256,25 @@ ensure_japanese_input() {
   sleep 1
 }
 
+# The doubled-kana Eisu fallback selects ABC at runtime, so ABC must be an
+# enabled source on the host. Without it the helper's TISSelectInputSource
+# call has nothing selectable and the doubled press does nothing. Enabling
+# ABC here must not change the host's selected source: select_jis_input
+# still puts the host on Japanese at the end of installation.
+ensure_abc_input() {
+  local target_user="$1"
+  if sudo -u "${target_user}" defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q 'com.apple.keylayout.ABC'; then
+    echo "ABC input source is already enabled."
+  else
+    echo "==> Enabling the ABC input source (doubled-kana Eisu fallback)"
+    sudo -u "${target_user}" defaults write com.apple.HIToolbox AppleEnabledInputSources -array-add \
+      '{ "Bundle ID" = "com.apple.keylayout.ABC"; InputSourceKind = "Keyboard Layout"; }'
+  fi
+  sudo -u "${target_user}" launchctl kickstart -k \
+    "gui/$(sudo -u "${target_user}" id -u)/com.apple.TextInputMenuAgent" 2>/dev/null || true
+  sleep 1
+}
+
 build_input_select() {
   local output_binary="$1"
   /usr/bin/clang -fobjc-arc -framework Carbon \
@@ -269,7 +288,9 @@ build_input_select() {
 build_kbdtype_dylib() {
   local output_dylib="$1"
   mkdir -p "$(dirname "${output_dylib}")"
-  /usr/bin/clang -dynamiclib -O2 -framework ApplicationServices \
+  # Carbon provides the Text Input Source APIs the doubled-kana Eisu fallback
+  # uses to select ABC; without it this build fails to link.
+  /usr/bin/clang -dynamiclib -O2 -framework ApplicationServices -framework Carbon \
     "${KBDTYPE_SOURCE}" -o "${output_dylib}"
 }
 
@@ -400,6 +421,17 @@ case "${1:-}" in
     fi
     exit 0
     ;;
+  --ensure-abc-input-only)
+    # Test hook: run the ABC enablement the installer performs, and record
+    # whether the ABC source ends up enabled for the calling user.
+    ensure_abc_input "$(whoami)"
+    if defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q 'com.apple.keylayout.ABC'; then
+      echo "SunshineAbcInputReady OK" > "${2:?missing output path}"
+    else
+      echo "SunshineAbcInputReady MISSING" > "${2:?missing output path}"
+    fi
+    exit 0
+    ;;
 esac
 
 if [[ "${EUID}" -ne 0 ]]; then
@@ -448,6 +480,7 @@ echo "==> [3/6] Writing Sunshine configuration"
 write_sunshine_conf "${USER_CONF_DIR}" "${TARGET_USER}" "${TARGET_USER}:staff"
 write_sunshine_conf "${ROOT_CONF_DIR}" "${TARGET_USER}" "root:wheel"
 ensure_japanese_input "${TARGET_USER}"
+ensure_abc_input "${TARGET_USER}"
 select_jis_input "${TARGET_USER}"
 
 echo "==> [4/6] Installing LaunchAgents"

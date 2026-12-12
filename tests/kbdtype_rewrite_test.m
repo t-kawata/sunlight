@@ -3,7 +3,10 @@
 // macOS selects a layout table from kCGKeyboardEventKeyboardType when it turns
 // a key code into characters. The Mac Studio has no physical keyboard, so its
 // default type is an ANSI table; the helper must force the JIS type (42) and
-// restore the private VK_F13 yen sentinel to the real JIS yen key.
+// restore the private VK_F13 yen sentinel to the real JIS yen key. It must
+// also turn a doubled kana press into Eisu (ABC), because the Moonlight VK
+// space has no code for the genuine Eisu key: first press -> Kana, second
+// press inside the interval -> ABC.
 #include <ApplicationServices/ApplicationServices.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -69,6 +72,38 @@ int main(void) {
     }
     if (sentinel_type != (int64_t)kSunlightJisKeyboardType) {
         return fail("the sentinel event did not get the JIS keyboard type");
+    }
+
+    // Kana double-press: the Moonlight VK space has no Eisu code, so a second
+    // kana press inside the interval must be classified as Eisu (ABC) instead
+    // of another kana press.
+    if (kSunlightJisKanaKeycode != 0x68) {
+        return fail("the JIS kana keycode must be kVK_JIS_Kana (0x68)");
+    }
+    if (kSunlightKanaDoublePressNanoseconds != 500LL * 1000LL * 1000LL) {
+        return fail("the kana double-press interval must be 500ms");
+    }
+    if (strcmp(kSunlightAbcInputSourceID, "com.apple.keylayout.ABC") != 0) {
+        return fail("the Eisu fallback must select the ABC input source");
+    }
+    {
+        uint64_t first_press = 1000000000ULL;
+        if (sunlight_classify_kana_press(0, first_press) != SUNLIGHT_KANA_FIRST_PRESS) {
+            return fail("the first kana press must be classified as a first press");
+        }
+        if (sunlight_classify_kana_press(first_press,
+                                         first_press + 200000000ULL) !=
+            SUNLIGHT_KANA_SECOND_PRESS) {
+            return fail("a kana press 200ms after the first must be a second press");
+        }
+        if (sunlight_classify_kana_press(first_press,
+                                         first_press + 600000000ULL) !=
+            SUNLIGHT_KANA_FIRST_PRESS) {
+            return fail("a kana press 600ms after the first must start a new pair");
+        }
+        if (sunlight_classify_kana_press(0, first_press) != SUNLIGHT_KANA_FIRST_PRESS) {
+            return fail("a zero previous timestamp must be a first press");
+        }
     }
 
     printf("kbdtype rewrite test passed\n");

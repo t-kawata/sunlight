@@ -237,4 +237,14 @@ if grep -q 'com.apple.symbolichotkeys' install-sunshine.sh; then
   exit 1
 fi
 
+echo "==> C-09b: ABC input source enablement for the doubled-kana Eisu fallback"
+# The host helper switches to ABC on a doubled kana press, so ABC must be an
+# enabled, selectable source after installation. The step must be idempotent
+# and must not require a follow-up command.
+bash install-sunshine.sh --ensure-abc-input-only "${TMP_DIR}/abc-test"
+grep -q 'SunshineAbcInputReady OK' "${TMP_DIR}/abc-test"
+# A second run must stay ready (no duplicate or broken state).
+bash install-sunshine.sh --ensure-abc-input-only "${TMP_DIR}/abc-test2"
+grep -q 'SunshineAbcInputReady OK' "${TMP_DIR}/abc-test2"
+
 echo "ALL INSTALLER LOGIC TESTS PASSED"

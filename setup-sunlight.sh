@@ -197,6 +197,33 @@ prepare_client_config_directory() {
   chmod 700 "${CLIENT_CONFIG_DIR}"
 }
 
+# The client forwards physical key positions only, so both input sources the
+# doubled-kana flow needs must be enabled locally: Japanese (the kana key's
+# first press) and ABC (the doubled press's Eisu fallback on the host). This
+# step only enables sources; it never rewrites the user's input-source
+# hotkeys and never changes the currently selected source.
+ensure_client_input_sources() {
+  log "Enabling Japanese and ABC input sources"
+  if defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q 'Kotoeri'; then
+    log "Japanese input source is already enabled."
+  else
+    defaults write com.apple.HIToolbox AppleEnabledInputSources -array-add \
+      '{ "Bundle ID" = "com.apple.inputmethod.Kotoeri.RomajiTyping"; "Input Mode" = "com.apple.inputmethod.Japanese"; InputSourceKind = "Input Mode"; }'
+    defaults write com.apple.HIToolbox AppleEnabledInputSources -array-add \
+      '{ "Bundle ID" = "com.apple.inputmethod.Kotoeri.RomajiTyping"; InputSourceKind = "Keyboard Input Method"; }'
+  fi
+  if defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q 'com.apple.keylayout.ABC'; then
+    log "ABC input source is already enabled."
+  else
+    defaults write com.apple.HIToolbox AppleEnabledInputSources -array-add \
+      '{ "Bundle ID" = "com.apple.keylayout.ABC"; InputSourceKind = "Keyboard Layout"; }'
+  fi
+  # The per-user input source agent caches the enabled source list at login;
+  # relaunching it makes a newly written source selectable without a logout.
+  launchctl kickstart -k "gui/$(id -u)/com.apple.TextInputMenuAgent" 2>/dev/null || true
+  sleep 1
+}
+
 print_path_hint() {
   case ":${PATH}:" in
     *":${PREFIX}:"*)
@@ -243,6 +270,7 @@ main() {
   if [[ "${INSTALL_BINARY}" -eq 1 ]]; then
     install_client_binary
     prepare_client_config_directory
+    ensure_client_input_sources
     verify_client_binary
     print_path_hint
   fi

@@ -166,9 +166,15 @@ key is forwarded as the Mac Studio's own kana key, so it switches the host
 to Japanese input; type romaji and the host composes the kana.
 
 The 英数 key has no equivalent in the Moonlight key protocol: the host's
-input backend (libvirtualhid) does not map it, so it cannot be forwarded.
-To return to ABC, choose ABC from the host's input-source menu in the menu
-bar (move the pointer to the top edge to reveal the menu bar in fullscreen).
+input backend (libvirtualhid) does not map it, so it cannot be forwarded as
+itself. Instead, press かな twice in quick succession (within 500 ms): the
+first press switches the host to Japanese input, and the doubled press
+selects ABC on the host, which is the Eisu fallback. `install-sunshine.sh`
+enables both the Japanese and ABC sources on the Mac Studio, and
+`setup-sunlight.sh` enables both on the MacBook Pro, so no extra setup is
+needed. You can also choose ABC from the host's input-source menu in the
+menu bar (move the pointer to the top edge to reveal the menu bar in
+fullscreen).
 
 ### Switch spaces
 

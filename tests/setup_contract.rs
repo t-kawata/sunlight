@@ -20,11 +20,27 @@ fn c018_client_setup_is_non_root_and_does_not_manage_sunshine() {
         );
     }
 
-    for forbidden in ["brew services", "launchctl", "launchctl bootstrap gui"] {
+    for forbidden in [
+        "brew services",
+        "launchctl bootstrap",
+        "launchctl load",
+        "launchctl unload",
+    ] {
         assert!(
             !script.contains(forbidden),
             "client setup must not manage daemons: {forbidden}"
         );
+    }
+    // Restarting the per-user input-source agent is the only permitted
+    // launchctl use: it reloads the enabled source list in place and never
+    // registers or daemonizes anything.
+    for line in script.lines() {
+        if line.contains("launchctl") {
+            assert!(
+                line.contains("TextInputMenuAgent"),
+                "client setup may only kickstart the input-source agent: {line}"
+            );
+        }
     }
     assert!(
         !script
@@ -43,6 +59,29 @@ fn c018_client_setup_is_non_root_and_does_not_manage_sunshine() {
         .status()
         .expect("bash syntax check");
     assert!(syntax.success(), "setup-sunlight.sh failed bash -n");
+}
+
+// @verifies C018
+#[test]
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+fn c018_client_setup_enables_japanese_and_abc_input_sources() {
+    let script = fs::read_to_string("setup-sunlight.sh").expect("client setup script");
+    for required in [
+        "ensure_client_input_sources",
+        "AppleEnabledInputSources",
+        "Kotoeri.RomajiTyping",
+        "com.apple.keylayout.ABC",
+        "TextInputMenuAgent",
+    ] {
+        assert!(
+            script.contains(required),
+            "client setup is missing the input-source step: {required}"
+        );
+    }
+    assert!(
+        !script.contains("com.apple.symbolichotkeys"),
+        "client setup must not rewrite input-source hotkeys"
+    );
 }
 
 // @verifies C018

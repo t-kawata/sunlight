@@ -66,6 +66,20 @@ fn c018_documentation_and_scripts_have_no_markdown_autolinks() {
 }
 
 #[test]
+fn c019_readmes_document_doubled_kana_eisu_fallback() {
+    let readme = fs::read_to_string("README.md").expect("README");
+    assert!(
+        readme.contains("doubled"),
+        "README must document the doubled-kana Eisu fallback"
+    );
+    assert!(readme.contains("ABC"));
+
+    let readme_ja = fs::read_to_string("README-JA.md").expect("README-JA");
+    assert!(readme_ja.contains("2回"));
+    assert!(readme_ja.contains("ABC"));
+}
+
+#[test]
 fn c003_readmes_document_headless_jis_keyboard_forcing() {
     let readme = fs::read_to_string("README.md").expect("README");
     assert!(
