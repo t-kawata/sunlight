@@ -141,6 +141,8 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
     for required in [
         "check_sunshine_log",
         "check_sunshine_input_log",
+        "judge_sunshine_boot_window",
+        "SUNSHINE_BOOT_OFFSET",
         "ensure_input_broker",
         "wait_for_input_broker",
         "launchctl kickstart -k \"system/dev.lizardbyte.app.libvirtualhid\"",
@@ -157,6 +159,7 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "Sunshine input is ready.",
         "--check-sunshine-log",
         "--check-sunshine-input-log",
+        "--wait-capture-ready-only",
     ] {
         assert!(
             script.contains(required),
@@ -176,6 +179,10 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "sudo launchctl kickstart -k system/dev.lizardbyte.app.libvirtualhid",
         "Start it with:",
         "Restart it with:",
+        // The whole appended launchd log must never be rescanned for input
+        // failures: earlier boots' warnings are permanent and would fail
+        // every healthy restart (2026-12-12 false failure).
+        "check_sunshine_input_log \"${SUNSHINE_LOG}\"",
     ] {
         assert!(
             !script.contains(forbidden),

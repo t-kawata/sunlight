@@ -81,6 +81,49 @@ if bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/virtualhid-fa
 fi
 bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/healthy-sunshine.log"
 
+echo "==> C-08: capture wait scans offset window and ignores healthy boot noise"
+WORK_LOG_DIR="${TMP_DIR}/wait-logs"
+mkdir -p "${WORK_LOG_DIR}"
+cat > "${WORK_LOG_DIR}/sunshine.out.log" <<'LOG'
+[2026-12-12 10:11:48.297]: Error: No screen capture permission!
+[2026-12-12 10:11:48.328]: Info: Sunshine version: 2026.914.233613
+LOG
+# Healthy new boot appended after the offset: encoder probing contains an
+# av1 trial error (ignored by Sunshine itself) but ends in a working encoder
+# and the main loop. This must pass.
+cat >> "${WORK_LOG_DIR}/sunshine.out.log" <<'LOG'
+[2026-12-12 10:43:31.471]: Error: Couldn't open [av1_videotoolbox]
+[2026-12-12 10:43:31.591]: Info: Found H.264 encoder: h264_videotoolbox [videotoolbox]
+[2026-12-12 10:43:31.642]: Info: Starting main loop
+LOG
+if ! SUNLIGHT_TEST_SUNSHINE_LOG="${WORK_LOG_DIR}/sunshine.out.log" SUNLIGHT_TEST_PREPEND_BYTES=113 \
+  bash install-sunshine.sh --wait-capture-ready-only "${WORK_LOG_DIR}/sunshine.out.log" 113; then
+  echo "healthy boot in the offset window must pass"
+  exit 1
+fi
+# A new boot whose input init failed BEFORE the main loop must still fail:
+# the gamepad/virtualhid warnings appear immediately before 'Starting main loop'.
+cat > "${WORK_LOG_DIR}/input-failed.out.log" <<'LOG'
+[2026-12-12 10:43:31.299]: Warning: Gamepad auto is disabled due to gamepads.virtualhid-not-available
+[2026-12-12 10:43:31.299]: Warning: No gamepad input is available
+[2026-12-12 10:43:31.642]: Info: Starting main loop
+LOG
+if SUNLIGHT_TEST_SUNSHINE_LOG="${WORK_LOG_DIR}/input-failed.out.log" \
+  bash install-sunshine.sh --wait-capture-ready-only "${WORK_LOG_DIR}/input-failed.out.log" 0; then
+  echo "input-init failure before the main loop must not pass as capture-ready"
+  exit 1
+fi
+# Capture failure in the new window must fail even if a main loop line exists later.
+cat > "${WORK_LOG_DIR}/capture-failed.out.log" <<'LOG'
+[2026-12-12 10:43:31.297]: Error: No screen capture permission!
+[2026-12-12 10:43:31.642]: Info: Starting main loop
+LOG
+if SUNLIGHT_TEST_SUNSHINE_LOG="${WORK_LOG_DIR}/capture-failed.out.log" \
+  bash install-sunshine.sh --wait-capture-ready-only "${WORK_LOG_DIR}/capture-failed.out.log" 0; then
+  echo "capture failure in the new window must not pass"
+  exit 1
+fi
+
 echo "==> C-07: config writer repairs disabled input"
 mkdir -p "${TMP_DIR}/disabled-conf"
 cat > "${TMP_DIR}/disabled-conf/sunshine.conf" <<'CONF'

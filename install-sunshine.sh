@@ -101,33 +101,73 @@ check_sunshine_log() {
 }
 
 check_sunshine_input_log() {
+  # Input failures must be judged on the current boot window only. Scanning
+  # the whole appended launchd log fails every later healthy restart because
+  # an earlier boot's warnings remain in the file forever. The caller passes
+  # the window extracted by wait_for_sunshine_capture_ready (or a test file).
   local log_file="$1"
   [[ -f "${log_file}" ]] || return 1
-  ! grep -qiE 'accessibility permission|failed to create.*accessibility|AXIsProcessTrusted|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet)' "${log_file}"
+  ! grep -qiE 'accessibility permission.*(denied|not granted|failed)|failed to create.*accessibility|AXIsProcessTrusted.*(false|denied|not trusted)|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet) failed' "${log_file}"
+}
+
+# Judge one log window (the bytes after start_offset) from a single Sunshine
+# boot. Capture failures are fatal before the main loop. Input-init failures
+# are also fatal, but only when they belong to THIS boot window; older boots
+# in the appended launchd log must never fail a healthy restart (the earlier
+# offset bug), and encoder-probing noise such as a failed AV1 trial that
+# Sunshine itself ignores must never fail a boot that reached a working
+# encoder. Returns 0 only when the window contains 'Starting main loop' and
+# neither failure class. Deterministic and unit-testable without launchd.
+judge_sunshine_boot_window() {
+  local window_log="$1"
+  if grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder' "${window_log}"; then
+    return 1
+  fi
+  if grep -qiE 'accessibility permission.*(denied|not granted|failed)|failed to create.*accessibility|AXIsProcessTrusted.*(false|denied|not trusted)|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet) failed' "${window_log}"; then
+    return 1
+  fi
+  grep -q 'Starting main loop' "${window_log}"
 }
 
 wait_for_sunshine_capture_ready() {
   # launchd appends to the Sunshine log, so judge only output produced after
   # this restart; earlier attempts can contain permanent failure lines.
-  local start_offset=0
-  local sunshine_log_size
-  if [[ -f "${SUNSHINE_LOG}" ]]; then
-    sunshine_log_size="$(wc -c < "${SUNSHINE_LOG}" | tr -d ' ')"
-    start_offset="${sunshine_log_size}"
+  local log_file="${1:-${SUNSHINE_LOG}}"
+  local start_offset="${2:-}"
+  if [[ -z "${start_offset}" ]]; then
+    start_offset=0
+    if [[ -f "${log_file}" ]]; then
+      start_offset="$(wc -c < "${log_file}" | tr -d ' ')"
+    fi
   fi
+  # Publish the judged window so later input checks reuse the same offset
+  # instead of rescanning the whole appended log.
+  SUNSHINE_BOOT_OFFSET="${start_offset}"
 
-  local attempt recent_log
+  local attempt window_file
+  window_file="$(mktemp)"
+  trap 'rm -f "${window_file}"' RETURN
   for attempt in $(seq 1 "${SUNSHINE_CAPTURE_CHECK_TIMEOUT_SECONDS}"); do
-    if [[ -f "${SUNSHINE_LOG}" ]]; then
-      recent_log="$(tail -c "+$((start_offset + 1))" "${SUNSHINE_LOG}")"
-      if printf '%s' "${recent_log}" | grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder'; then
-        return 1
+    if [[ -f "${log_file}" ]]; then
+      local current_size
+      current_size="$(wc -c < "${log_file}" | tr -d ' ')"
+      # A rotated/truncated log shrinks below the offset; judge from the
+      # start of the new file instead of waiting forever on an empty tail.
+      if [[ "${current_size}" -lt "${start_offset}" ]]; then
+        start_offset=0
       fi
-      if printf '%s' "${recent_log}" | grep -qiE 'accessibility permission|failed to create.*accessibility|AXIsProcessTrusted|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet)'; then
-        return 1
-      fi
-      if printf '%s' "${recent_log}" | grep -q 'Starting main loop'; then
-        return 0
+      if [[ "${current_size}" -gt "${start_offset}" ]]; then
+        tail -c "+$((start_offset + 1))" "${log_file}" > "${window_file}"
+        if judge_sunshine_boot_window "${window_file}"; then
+          return 0
+        fi
+        if grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder' "${window_file}"; then
+          return 1
+        fi
+        if grep -q 'Starting main loop' "${window_file}" && \
+           grep -qiE 'accessibility permission.*(denied|not granted|failed)|failed to create.*accessibility|AXIsProcessTrusted.*(false|denied|not trusted)|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet) failed' "${window_file}"; then
+          return 1
+        fi
       fi
     fi
     sleep "${SUNSHINE_CAPTURE_CHECK_INTERVAL_SECONDS}"
@@ -213,6 +253,13 @@ case "${1:-}" in
     ;;
   --check-sunshine-input-log)
     check_sunshine_input_log "${2:?missing Sunshine log path}"
+    exit $?
+    ;;
+  --wait-capture-ready-only)
+    # Test hook: judge a fixed log window without launchd or sudo.
+    # Args: <log-file> <start-offset-bytes>
+    SUNSHINE_CAPTURE_CHECK_TIMEOUT_SECONDS="${SUNLIGHT_TEST_CAPTURE_TIMEOUT:-1}"
+    wait_for_sunshine_capture_ready "${2:?missing Sunshine log path}" "${3:-0}"
     exit $?
     ;;
 esac
@@ -304,7 +351,15 @@ ensure_input_broker || {
   echo "incomplete; rerun sudo bash install-sunshine.sh." >&2
   exit 1
 }
-if ! check_sunshine_input_log "${SUNSHINE_LOG}"; then
+# Judge only the current boot window (bytes since the last restart), never
+# the whole appended log: earlier boots' warnings are permanent in that file
+# and would fail every healthy restart.
+CURRENT_BOOT_WINDOW="$(mktemp)"
+trap 'rm -f "${CURRENT_BOOT_WINDOW}"' EXIT
+if [[ -f "${SUNSHINE_LOG}" && -n "${SUNSHINE_BOOT_OFFSET:-}" ]]; then
+  tail -c "+$((SUNSHINE_BOOT_OFFSET + 1))" "${SUNSHINE_LOG}" > "${CURRENT_BOOT_WINDOW}" || true
+fi
+if ! check_sunshine_input_log "${CURRENT_BOOT_WINDOW}"; then
   echo "ERROR: Sunshine reported an input initialization failure after restart." >&2
   echo "Confirm /opt/homebrew/bin/sunshine is enabled under BOTH Screen Recording" >&2
   echo "and Accessibility in System Settings, then rerun this installer." >&2
