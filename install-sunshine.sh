@@ -190,13 +190,12 @@ build_vdisplay_binary() {
     "${VDISPLAY_SOURCE}" -o "${output_binary}"
 }
 
-# Sunlight forwards the JIS kana/eisu keys to the host as the macOS
-# Control+Space input-source switch chord, because a synthetic
-# kVK_JIS_Kana event never switches the host input source. For that chord
-# to work the host needs a Japanese input source enabled and symbolic
-# hotkey 60 (select front input source) bound to Control+Space.
+# The host types with its own input source, so a Japanese source must be
+# enabled for the JIS keys and romaji input to work. Sunlight forwards the
+# kana key as the host's own kana key, so the installer only enables the
+# source; it must not rewrite the user's input-source hotkeys.
 # The Mac Studio setup stays single-entry-point, so this installer enables
-# both itself instead of asking for a follow-up command.
+# the source itself instead of asking for a follow-up command.
 ensure_japanese_input() {
   local target_user="$1"
   if sudo -u "${target_user}" defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q 'Kotoeri'; then
@@ -208,13 +207,8 @@ ensure_japanese_input() {
     sudo -u "${target_user}" defaults write com.apple.HIToolbox AppleEnabledInputSources -array-add \
       '{ "Bundle ID" = "com.apple.inputmethod.Kotoeri.RomajiTyping"; InputSourceKind = "Keyboard Input Method"; }'
   fi
-  echo "==> Enabling Control+Space input-source switching (hotkey 60)"
-  sudo -u "${target_user}" defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add 60 \
-    '{enabled = 1; value = {parameters = (32, 49, 262144); type = standard;};}'
-  # The per-user input source agent reads the symbolic hotkeys at login and
-  # keeps the old binding otherwise, so a written-but-inactive hotkey left
-  # Control+Space dead on a real Mac Studio. Relaunching the agent makes the
-  # new binding take effect without a logout.
+  # The per-user input source agent caches the enabled source list at login;
+  # relaunching it makes a newly written source selectable without a logout.
   # `killall` leaves this agent stopped (verified on this Mac: it does not
   # respawn), so use launchd kickstart instead, which restarts it in place.
   sudo -u "${target_user}" launchctl kickstart -k \
@@ -232,8 +226,7 @@ build_input_select() {
 # keyboard this client is used with. Moonlight streams key positions, so the
 # host layout must match the client keyboard: an ABC (US) layout turns
 # Shift+BracketLeft into "{" instead of the JIS "、" and Alt+Backslash into a
-# different glyph. With the Japanese source selected first, the kana/eisu
-# toggle stays predictable: pressing kana again reaches ABC, eisu returns.
+# different glyph. The kana key then reaches the host as itself.
 select_jis_input() {
   local target_user="$1"
   if [[ ! -x "${INPUT_SELECT_BIN}" ]]; then

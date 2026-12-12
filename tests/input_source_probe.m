@@ -1,8 +1,8 @@
 // Reports or selects the current macOS keyboard input source.
 //
-// The E2E harness uses this to prove that the client's Control+Space chord
+// The E2E harness uses this to prove that the client's genuine JIS kana key
 // travels through Sunshine and the input broker and reaches the host's
-// input-source hotkey. It is a test helper only and is never shipped.
+// input-source handling. It is a test helper only and is never shipped.
 //
 // Usage:
 //   input_source_probe            -> prints "CURRENT:<input-source-id>"

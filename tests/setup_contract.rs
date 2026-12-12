@@ -161,11 +161,9 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "--check-sunshine-input-log",
         "--wait-capture-ready-only",
         "ensure_japanese_input",
-        "com.apple.symbolichotkeys",
         "Kotoeri.RomajiTyping",
-        // Symbolic hotkey changes only take effect when the per-user input
-        // source agent reloads them; without this restart the Mac Studio
-        // keeps ignoring Control+Space even though the key was written.
+        // A newly written input source only becomes selectable when the
+        // per-user input source agent reloads it.
         "TextInputMenuAgent",
         "select-input-source.m",
         "sunlight-select-input",
@@ -217,6 +215,9 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "Start it with:",
         "Restart it with:",
         "check_sunshine_input_log \"${SUNSHINE_LOG}\"",
+        // The client forwards the kana key as itself, so the installer must
+        // not rewrite the user's input-source hotkeys any more.
+        "com.apple.symbolichotkeys",
     ] {
         assert!(
             !script.contains(forbidden),

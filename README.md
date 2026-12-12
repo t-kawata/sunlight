@@ -32,9 +32,9 @@ sudo bash install-sunshine.sh
 `sudo bash install-sunshine.sh` is the single entry point on the Mac Studio.
 It installs Sunshine, the virtual display helper, the pinned `libvirtualhid`
 input broker, the Sunshine configuration (including `keyboard = enabled` and
-`mouse = enabled`), the Japanese input source and Control+Space shortcut,
-and the LaunchAgents, then repairs and verifies the input broker itself. No
-follow-up command on the Mac Studio is needed. It then pauses for two things:
+`mouse = enabled`), the Japanese input source, and the LaunchAgents, then
+repairs and verifies the input broker itself. No follow-up command on the Mac
+Studio is needed. It then pauses for two things:
 
 1. Confirm sunshine is enabled in both macOS Screen Recording and
    Accessibility lists in System Settings.

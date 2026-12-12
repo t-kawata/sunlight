@@ -26,7 +26,7 @@ cd sunlight
 sudo bash install-sunshine.sh
 ```
 
-`sudo bash install-sunshine.sh` はMac Studioにおける唯一の入口です。Sunshine、仮想ディスプレイ用ヘルパー、ピン留めされた`libvirtualhid`入力ブローカー、Sunshineの設定（`keyboard = enabled` と `mouse = enabled` を含む）、日本語入力ソースとControl+Spaceショートカット、およびLaunchAgentsをインストールし、入力ブローカー自身を修復・検証します。Mac Studioで追加コマンドを実行する必要はありません。その後、以下の2つの理由で一時停止します。
+`sudo bash install-sunshine.sh` はMac Studioにおける唯一の入口です。Sunshine、仮想ディスプレイ用ヘルパー、ピン留めされた`libvirtualhid`入力ブローカー、Sunshineの設定（`keyboard = enabled` と `mouse = enabled` を含む）、日本語入力ソース、およびLaunchAgentsをインストールし、入力ブローカー自身を修復・検証します。Mac Studioで追加コマンドを実行する必要はありません。その後、以下の2つの理由で一時停止します。
 
 1. macOSの「画面収録」と「アクセシビリティ」の両方で、Sunshineが有効になっていることを確認します。
 2. インストーラをSunshine Web UIのペアリングプロンプトで待機させたままにします。
