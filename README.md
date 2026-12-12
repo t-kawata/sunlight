@@ -95,7 +95,9 @@ the host keyboard type to JIS (type 42) for streamed input. It loads a small
 helper into Sunshine that tags synthesized key events with the JIS layout, so
 the client's physical JIS key positions produce JIS characters. Secure Input
 windows (for example, password fields) are the only exception: macOS blocks
-event taps there.
+event taps there. The JIS ¥ key travels as a private F13 sentinel because
+Moonlight's Windows VK space has no code for the real yen key; the helper
+restores it, so Option+¥ types `\` and the `]` key still types `]`.
 
 ### 3. Finish the server installation
 

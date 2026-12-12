@@ -172,7 +172,12 @@ pub fn keycode_to_win32_vk(code: KeyCode) -> Option<i16> {
         // normalized code and hands it to the virtual HID keyboard, whose
         // layout decides what each code types; on a Japanese layout these
         // codes are the kana/eisu/convert keys instead of dead keys.
-        KeyCode::IntlYen => 0xDC,
+        //
+        // Moonlight's Windows VK space has no code for kVK_JIS_Yen, and
+        // VK_OEM_5 would collapse the JIS yen and bracket keys into the same
+        // host keycode. The yen key travels as the private VK_F13 sentinel;
+        // the Mac Studio helper restores it to the real yen key.
+        KeyCode::IntlYen => 0x7C,
         KeyCode::IntlRo => 0xE2,
         // VK_KANA is the portable code for the JIS kana key. Sunshine forwards
         // its low byte to libvirtualhid, which posts kVK_JIS_Kana on macOS.
@@ -226,7 +231,7 @@ pub fn macos_keycode_to_win32_vk(macos_key_code: u16) -> Option<i16> {
         // backend, so it cannot be forwarded as itself.
         0x66 => return None, // JIS eisu
         0x5E => 0xE2,        // JIS ro
-        0x5D => 0xDC,        // JIS yen
+        0x5D => 0x7C,        // JIS yen (VK_F13 sentinel; host restores 0x5D)
         0x0C => 0x51,        // Q
         0x41 => 0x6E,        // numpad decimal
         0x4E => 0x6D,        // numpad subtract
@@ -665,7 +670,8 @@ mod tests {
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn c013_japanese_keyboard_keys_map_to_their_windows_vk_codes() {
         let normalized = |vk: u16| Some((0x8000u16 | vk) as i16);
-        assert_eq!(keycode_to_win32_vk(KeyCode::IntlYen), normalized(0xDC));
+        assert_eq!(keycode_to_win32_vk(KeyCode::IntlYen), normalized(0x7C));
+        assert_eq!(keycode_to_win32_vk(KeyCode::Backslash), normalized(0xDC));
         assert_eq!(keycode_to_win32_vk(KeyCode::IntlRo), normalized(0xE2));
         assert_eq!(keycode_to_win32_vk(KeyCode::KanaMode), normalized(0x15));
         assert_eq!(keycode_to_win32_vk(KeyCode::Convert), normalized(0x1C));
@@ -682,7 +688,7 @@ mod tests {
         assert_eq!(macos_keycode_to_win32_vk(0x68), normalized(0x15));
         assert_eq!(macos_keycode_to_win32_vk(0x66), None);
         assert_eq!(macos_keycode_to_win32_vk(0x5E), normalized(0xE2));
-        assert_eq!(macos_keycode_to_win32_vk(0x5D), normalized(0xDC));
+        assert_eq!(macos_keycode_to_win32_vk(0x5D), normalized(0x7C));
         assert_eq!(macos_keycode_to_win32_vk(0x0C), normalized(0x51));
         assert_eq!(macos_keycode_to_win32_vk(0x41), normalized(0x6E));
         assert_eq!(macos_keycode_to_win32_vk(0x4E), normalized(0x6D));
@@ -730,6 +736,20 @@ mod tests {
             PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x5E)),
             &Key::Unidentified(NativeKey::MacOS(0x5E)),
         ));
+    }
+
+    // @verifies C013
+    #[test]
+    fn c013_jis_yen_uses_a_private_f13_sentinel_without_stealing_the_bracket_key() {
+        let normalized = |vk: u16| Some((0x8000u16 | vk) as i16);
+        // Moonlight's Windows VK space has no code for kVK_JIS_Yen, and
+        // VK_OEM_5 collapses the JIS yen and bracket keys into one keycode.
+        // The yen key travels as VK_F13; the Mac Studio helper restores it to
+        // the real yen key, while the JIS bracket key keeps VK_OEM_5.
+        assert_eq!(keycode_to_win32_vk(KeyCode::IntlYen), normalized(0x7C));
+        assert_eq!(keycode_to_win32_vk(KeyCode::Backslash), normalized(0xDC));
+        assert_eq!(macos_keycode_to_win32_vk(0x5D), normalized(0x7C));
+        assert_eq!(macos_keycode_to_win32_vk(0x2A), None);
     }
 
     // @verifies C013

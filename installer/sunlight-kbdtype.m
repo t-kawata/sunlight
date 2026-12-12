@@ -5,7 +5,9 @@
 // JIS key positions are translated as US keys (Shift+2 -> '@', the '@' key ->
 // '['). The installer loads this library into the Sunshine LaunchAgent, whose
 // Accessibility grant already covers the session event tap. Every key event
-// then carries keyboard type 42 before applications see it.
+// then carries keyboard type 42 before applications see it. The same tap
+// restores the private VK_F13 yen sentinel to the genuine JIS yen key, so
+// Option+¥ types '\' instead of '«'.
 #include "sunlight-kbdtype.h"
 
 #include <pthread.h>
@@ -50,7 +52,7 @@ static CGEventRef handle_key_event(CGEventTapProxy proxy, CGEventType type,
     }
 
     if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
-        sunlight_force_jis_keyboard_type(event);
+        sunlight_normalize_key_event(event);
     }
     return event;
 }

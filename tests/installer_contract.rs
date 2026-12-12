@@ -60,7 +60,7 @@ fn c003_installer_forces_jis_keyboard_type_without_a_physical_keyboard() {
     for required in [
         "CGEventTapCreate",
         "kCGSessionEventTap",
-        "sunlight_force_jis_keyboard_type",
+        "sunlight_normalize_key_event",
         "kCGEventTapDisabledByTimeout",
     ] {
         assert!(
@@ -71,5 +71,16 @@ fn c003_installer_forces_jis_keyboard_type_without_a_physical_keyboard() {
 
     let header =
         fs::read_to_string("installer/sunlight-kbdtype.h").expect("keyboard-type helper header");
-    assert!(header.contains("kSunlightJisKeyboardType = 42"));
+    for required in [
+        "kSunlightJisKeyboardType = 42",
+        "kSunlightYenSentinelVirtualKey = 0x7C",
+        "kSunlightYenSentinelKeycode = 0x69",
+        "kSunlightJisYenKeycode = 0x5D",
+        "sunlight_force_jis_keyboard_type",
+    ] {
+        assert!(
+            header.contains(required),
+            "keyboard-type header is missing: {required}"
+        );
+    }
 }
