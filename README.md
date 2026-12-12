@@ -143,8 +143,18 @@ Quick Start scripts.
 
 3. Use the arrow keys and Space to select each Mac Studio, then press Enter.
    Each selected server opens in its own fullscreen stream window.
-4. Operate the Mac Studio normally with the keyboard and mouse. Use a
-   three-finger horizontal swipe to move between native Spaces.
+4. Operate the Mac Studio normally with the keyboard and mouse. A two-finger
+   horizontal swipe is sent to the host as Command+[ (back) or Command+]
+   (forward), so it navigates browser history even though the host never sees
+   a native trackpad gesture.
+
+### Japanese keyboard
+
+The かな key is forwarded to the host as the kana virtual key and switches
+the host input source when a Japanese input source is enabled on the Mac
+Studio. The 英数 key has no Windows virtual-key equivalent, so the host input
+backend cannot send it; use Control+Space or the menu bar on the Mac Studio
+to return to alphanumeric input.
 
 ### Switch spaces
 
@@ -278,6 +288,12 @@ failure. No `--check` command, `launchctl` command, or Web UI Input toggle is
 required; the installer owns all of them. The only human actions remain the
 two macOS permission toggles and the PIN approval, both prompted by the
 script.
+
+If the picture is stretched, the client now letterboxes the stream to keep
+its aspect ratio. If text stays soft, the stream is bandwidth-limited rather
+than broken: raise the bitrate (`-b 15` or `-b 20` on a LAN). After a decode
+error the client asks the host for a fresh keyframe, so block corruption
+repairs itself instead of persisting until the next reconnection.
 
 ## Manual build and test
 

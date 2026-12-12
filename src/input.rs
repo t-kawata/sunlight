@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use winit::event::{MouseButton, MouseScrollDelta, TouchPhase};
-use winit::keyboard::{KeyCode, ModifiersState, NativeKeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NativeKey, NativeKeyCode, PhysicalKey};
 
 pub const MODIFIER_SHIFT: i8 = 0x01;
 pub const MODIFIER_CTRL: i8 = 0x02;
@@ -240,6 +240,24 @@ pub fn resolve_physical_key_to_win32_vk(physical_key: PhysicalKey) -> Option<i16
     }
 }
 
+/// Extracts the raw macOS keycode winit leaves on the logical key.
+///
+/// The physical key usually carries it, but winit occasionally classifies a
+/// physical key while leaving the logical key unidentified. Checking both
+/// keeps JIS-only keys from being dropped on either path.
+pub fn raw_macos_keycode_from_logical(logical_key: &Key) -> Option<u16> {
+    match logical_key {
+        Key::Unidentified(NativeKey::MacOS(code)) => Some(*code),
+        _ => None,
+    }
+}
+
+/// Resolves one key event's physical and logical keys into a VK code.
+pub fn resolve_key_to_win32_vk(physical_key: PhysicalKey, logical_key: &Key) -> Option<i16> {
+    resolve_physical_key_to_win32_vk(physical_key)
+        .or_else(|| raw_macos_keycode_from_logical(logical_key).and_then(macos_keycode_to_win32_vk))
+}
+
 pub const KEY_PRESS_ACTION: i8 = 0x03;
 pub const KEY_RELEASE_ACTION: i8 = 0x04;
 
@@ -260,48 +278,177 @@ pub struct BrowserNavigationKeyEvent {
 
 /// Converts a horizontal swipe delta into a browser navigation direction.
 ///
-/// AppKit reports swipe deltas with the gesture direction: a negative delta
-/// is the swipe that moves back through browser history.
+/// WebKit decides history direction from the sign of the horizontal wheel
+/// delta (`tryingToSwipeBack = size.width() > 0` in ViewGestureController),
+/// so a positive delta is the swipe that moves back.
 pub fn swipe_direction_to_browser_navigation(delta_x: f64) -> Option<SwipeDirection> {
-    if delta_x < 0.0 {
+    if delta_x > 0.0 {
         Some(SwipeDirection::Back)
-    } else if delta_x > 0.0 {
+    } else if delta_x < 0.0 {
         Some(SwipeDirection::Forward)
     } else {
         None
     }
 }
 
-/// Builds the Option+Arrow key-event sequence browsers use for history
-/// navigation in both directions.
+/// Builds the Command+Bracket key-event sequence macOS browsers use for
+/// history navigation in both directions.
+///
+/// The host is macOS, so the macOS shortcut applies: Command+[ goes back and
+/// Command+] goes forward. Option+Arrow is a Windows/Linux convention and
+/// does nothing in Safari, Chrome, or Firefox on macOS.
 pub fn browser_navigation_key_events(direction: SwipeDirection) -> [BrowserNavigationKeyEvent; 4] {
-    let arrow_vk = match direction {
-        SwipeDirection::Back => (0x8000u16 | 0x25) as i16,
-        SwipeDirection::Forward => (0x8000u16 | 0x27) as i16,
+    let bracket_vk = match direction {
+        SwipeDirection::Back => (0x8000u16 | 0xDB) as i16,
+        SwipeDirection::Forward => (0x8000u16 | 0xDD) as i16,
     };
-    let alt_vk = (0x8000u16 | 0xA4) as i16;
+    let command_vk = (0x8000u16 | 0x5B) as i16;
     [
         BrowserNavigationKeyEvent {
-            vk: alt_vk,
+            vk: command_vk,
             action: KEY_PRESS_ACTION,
-            modifiers: MODIFIER_ALT,
+            modifiers: MODIFIER_META,
         },
         BrowserNavigationKeyEvent {
-            vk: arrow_vk,
+            vk: bracket_vk,
             action: KEY_PRESS_ACTION,
-            modifiers: MODIFIER_ALT,
+            modifiers: MODIFIER_META,
         },
         BrowserNavigationKeyEvent {
-            vk: arrow_vk,
+            vk: bracket_vk,
             action: KEY_RELEASE_ACTION,
-            modifiers: MODIFIER_ALT,
+            modifiers: MODIFIER_META,
         },
         BrowserNavigationKeyEvent {
-            vk: alt_vk,
+            vk: command_vk,
             action: KEY_RELEASE_ACTION,
             modifiers: 0,
         },
     ]
+}
+
+/// Scaled horizontal travel that turns a two-finger gesture into history
+/// navigation. The value is in the same units the scroll coalescer uses, so
+/// roughly 100 raw trackpad pixels.
+pub const SWIPE_NAVIGATION_THRESHOLD: f64 = 200.0;
+
+/// A navigation gesture must travel at least this many times farther
+/// horizontally than vertically, otherwise ordinary scrolling would navigate.
+pub const SWIPE_HORIZONTAL_DOMINANCE: f64 = 2.0;
+
+/// What one trackpad event should become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GestureOutput {
+    Scroll(i16, i16),
+    Navigate(SwipeDirection),
+}
+
+/// Routes two-finger trackpad gestures into either scrolling or history
+/// navigation.
+///
+/// macOS delivers "swipe between pages" as a horizontal scroll gesture, not
+/// as `swipeWithEvent:`, and winit's view never opts into swipe tracking. The
+/// gesture is therefore detected from the scroll deltas themselves: once a
+/// gesture travels far enough horizontally while staying horizontal, it is
+/// consumed as navigation and the rest of that gesture produces no scroll.
+#[derive(Debug, Default)]
+pub struct TrackpadGestureRouter {
+    coalescer: ScrollCoalescer,
+    accumulated_x: f64,
+    accumulated_y: f64,
+    gesture_active: bool,
+    navigation_sent: bool,
+}
+
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+impl TrackpadGestureRouter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(
+        &mut self,
+        delta: MouseScrollDelta,
+        phase: TouchPhase,
+        now: Instant,
+    ) -> Option<GestureOutput> {
+        if matches!(phase, TouchPhase::Started) {
+            self.begin_gesture();
+        }
+        let (scaled_x, scaled_y) = scaled_scroll_delta(delta);
+        if self.gesture_active {
+            self.accumulated_x += scaled_x;
+            self.accumulated_y += scaled_y;
+        }
+
+        if self.should_navigate() {
+            self.navigation_sent = true;
+            self.coalescer.reset();
+            let direction = swipe_direction_to_browser_navigation(self.accumulated_x);
+            self.finish_gesture_if_ended(phase);
+            return direction.map(GestureOutput::Navigate);
+        }
+
+        if self.navigation_sent {
+            self.finish_gesture_if_ended(phase);
+            return None;
+        }
+
+        let scroll = self.coalescer.push(delta, phase, now);
+        self.finish_gesture_if_ended(phase);
+        scroll.map(|(x, y)| GestureOutput::Scroll(x, y))
+    }
+
+    pub fn poll_flush(&mut self, now: Instant) -> Option<(i16, i16)> {
+        if self.navigation_sent {
+            return None;
+        }
+        self.coalescer.poll_flush(now)
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        if self.navigation_sent {
+            return None;
+        }
+        self.coalescer.next_deadline()
+    }
+
+    fn begin_gesture(&mut self) {
+        self.accumulated_x = 0.0;
+        self.accumulated_y = 0.0;
+        self.navigation_sent = false;
+        self.gesture_active = true;
+        self.coalescer.reset();
+    }
+
+    fn should_navigate(&self) -> bool {
+        self.gesture_active
+            && !self.navigation_sent
+            && self.accumulated_x.abs() >= SWIPE_NAVIGATION_THRESHOLD
+            && self.accumulated_x.abs() >= SWIPE_HORIZONTAL_DOMINANCE * self.accumulated_y.abs()
+    }
+
+    fn finish_gesture_if_ended(&mut self, phase: TouchPhase) {
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.gesture_active = false;
+            self.navigation_sent = false;
+            self.accumulated_x = 0.0;
+            self.accumulated_y = 0.0;
+        }
+    }
+}
+
+fn scaled_scroll_delta(delta: MouseScrollDelta) -> (f64, f64) {
+    match delta {
+        MouseScrollDelta::LineDelta(x, y) => (
+            f64::from(x) * SCROLL_LINE_UNITS,
+            f64::from(y) * SCROLL_LINE_UNITS,
+        ),
+        MouseScrollDelta::PixelDelta(position) => (
+            position.x * SCROLL_PIXEL_SCALE,
+            position.y * SCROLL_PIXEL_SCALE,
+        ),
+    }
 }
 
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -316,18 +463,8 @@ impl ScrollCoalescer {
         phase: TouchPhase,
         now: Instant,
     ) -> Option<(i16, i16)> {
-        let (delta_x, delta_y, discrete) = match delta {
-            MouseScrollDelta::LineDelta(x, y) => (
-                f64::from(x) * SCROLL_LINE_UNITS,
-                f64::from(y) * SCROLL_LINE_UNITS,
-                true,
-            ),
-            MouseScrollDelta::PixelDelta(position) => (
-                position.x * SCROLL_PIXEL_SCALE,
-                position.y * SCROLL_PIXEL_SCALE,
-                false,
-            ),
-        };
+        let (delta_x, delta_y) = scaled_scroll_delta(delta);
+        let discrete = matches!(delta, MouseScrollDelta::LineDelta(_, _));
         self.accumulated_x += delta_x;
         self.accumulated_y += delta_y;
 
@@ -349,6 +486,13 @@ impl ScrollCoalescer {
 
     pub fn next_deadline(&self) -> Option<Instant> {
         self.next_flush_at
+    }
+
+    /// Drops any pending scroll without emitting it.
+    pub fn reset(&mut self) {
+        self.next_flush_at = None;
+        self.accumulated_x = 0.0;
+        self.accumulated_y = 0.0;
     }
 
     pub fn flush_now(&mut self) -> Option<(i16, i16)> {
@@ -444,6 +588,24 @@ mod tests {
         assert_eq!(macos_keycode_to_win32_vk(0x4C), normalized(0x0D));
         assert_eq!(macos_keycode_to_win32_vk(0x3B), normalized(0xA2));
         assert_eq!(macos_keycode_to_win32_vk(0xFFFF), None);
+        assert_eq!(
+            raw_macos_keycode_from_logical(&Key::Unidentified(NativeKey::MacOS(0x68))),
+            Some(0x68)
+        );
+        assert_eq!(
+            resolve_key_to_win32_vk(
+                PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x66)),
+                &Key::Unidentified(NativeKey::MacOS(0x66)),
+            ),
+            Some((0x8000u16 | 0xF2) as i16)
+        );
+        assert_eq!(
+            resolve_key_to_win32_vk(
+                PhysicalKey::Unidentified(NativeKeyCode::Windows(0)),
+                &Key::Unidentified(NativeKey::MacOS(0x68)),
+            ),
+            Some((0x8000u16 | 0x15) as i16)
+        );
     }
 
     // @verifies C013
@@ -451,35 +613,192 @@ mod tests {
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn c013_two_finger_horizontal_swipe_maps_to_the_browser_back_and_forward() {
         assert_eq!(
-            swipe_direction_to_browser_navigation(-1.0),
+            swipe_direction_to_browser_navigation(1.0),
             Some(SwipeDirection::Back)
         );
         assert_eq!(
-            swipe_direction_to_browser_navigation(1.0),
+            swipe_direction_to_browser_navigation(-1.0),
             Some(SwipeDirection::Forward)
         );
         assert_eq!(swipe_direction_to_browser_navigation(0.0), None);
         assert_eq!(browser_navigation_key_events(SwipeDirection::Back).len(), 4);
         assert_eq!(
             browser_navigation_key_events(SwipeDirection::Back)[0].vk,
-            (0x8000u16 | 0xA4) as i16
+            (0x8000u16 | 0x5B) as i16
         );
         assert_eq!(
             browser_navigation_key_events(SwipeDirection::Back)[1].vk,
-            (0x8000u16 | 0x25) as i16
+            (0x8000u16 | 0xDB) as i16
         );
         assert_eq!(
             browser_navigation_key_events(SwipeDirection::Back)[0].modifiers,
-            MODIFIER_ALT
+            MODIFIER_META
         );
         assert_eq!(
             browser_navigation_key_events(SwipeDirection::Forward)[1].vk,
-            (0x8000u16 | 0x27) as i16
+            (0x8000u16 | 0xDD) as i16
         );
         assert_eq!(
             browser_navigation_key_events(SwipeDirection::Back)[3].action,
             KEY_RELEASE_ACTION
         );
+    }
+
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c013_horizontal_swipe_navigates_once_and_swallows_the_rest_of_the_gesture() {
+        let now = Instant::now();
+        let mut router = TrackpadGestureRouter::new();
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(30.0, 0.0)),
+                TouchPhase::Started,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(90.0, 0.0)),
+                TouchPhase::Moved,
+                now
+            ),
+            Some(GestureOutput::Navigate(SwipeDirection::Back))
+        );
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(60.0, 0.0)),
+                TouchPhase::Moved,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+                TouchPhase::Ended,
+                now
+            ),
+            None
+        );
+        assert_eq!(router.poll_flush(now + Duration::from_millis(32)), None);
+    }
+
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c013_vertical_two_finger_scroll_still_scrolls() {
+        let now = Instant::now();
+        let mut router = TrackpadGestureRouter::new();
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 10.0)),
+                TouchPhase::Started,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 30.0)),
+                TouchPhase::Moved,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            router.poll_flush(now + Duration::from_millis(16)),
+            Some((0, 80))
+        );
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 5.0)),
+                TouchPhase::Ended,
+                now
+            ),
+            Some(GestureOutput::Scroll(0, 10))
+        );
+    }
+
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c013_mouse_wheel_line_delta_never_navigates() {
+        let now = Instant::now();
+        let mut router = TrackpadGestureRouter::new();
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::LineDelta(5.0, 0.0),
+                TouchPhase::Moved,
+                now
+            ),
+            Some(GestureOutput::Scroll(600, 0))
+        );
+        assert_eq!(
+            router.push(
+                MouseScrollDelta::LineDelta(5.0, 0.0),
+                TouchPhase::Moved,
+                now
+            ),
+            Some(GestureOutput::Scroll(600, 0))
+        );
+    }
+
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c013_short_or_diagonal_gesture_scrolls_instead_of_navigating() {
+        let now = Instant::now();
+        let mut short = TrackpadGestureRouter::new();
+        assert_eq!(
+            short.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(-20.0, 0.0)),
+                TouchPhase::Started,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            short.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(-20.0, 0.0)),
+                TouchPhase::Moved,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            short.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+                TouchPhase::Ended,
+                now
+            ),
+            Some(GestureOutput::Scroll(-80, 0))
+        );
+
+        let mut diagonal = TrackpadGestureRouter::new();
+        assert_eq!(
+            diagonal.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(-90.0, -60.0)),
+                TouchPhase::Started,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            diagonal.push(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(-30.0, -60.0)),
+                TouchPhase::Moved,
+                now
+            ),
+            None
+        );
+        let turned = diagonal.push(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+            TouchPhase::Ended,
+            now,
+        );
+        assert!(matches!(turned, Some(GestureOutput::Scroll(_, _))));
     }
 
     // @verifies C013

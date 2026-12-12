@@ -1,6 +1,5 @@
 use std::num::NonZeroU32;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
@@ -13,13 +12,12 @@ use winit::window::{Window, WindowId};
 
 use crate::identity::ClientIdentity;
 use crate::input::{
-    KEY_PRESS_ACTION, KEY_RELEASE_ACTION, MODIFIER_EXTENDED, ScrollCoalescer,
+    GestureOutput, KEY_PRESS_ACTION, KEY_RELEASE_ACTION, MODIFIER_EXTENDED, TrackpadGestureRouter,
     browser_navigation_key_events, is_extended_key, modifiers_to_limelight,
-    mouse_button_to_limelight, normalize_cursor_position, resolve_physical_key_to_win32_vk,
-    swipe_direction_to_browser_navigation,
+    mouse_button_to_limelight, normalize_cursor_position, resolve_key_to_win32_vk,
 };
-use crate::macos_window::{SwipeHandler, enter_native_macos_fullscreen, install_swipe_interceptor};
-use crate::render::VideoRenderer;
+use crate::macos_window::enter_native_macos_fullscreen;
+use crate::render::{DecodeOutcome, VideoRenderer};
 use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
 use crate::transport::{LimelightTransport, StreamParams, StreamTransport};
 
@@ -31,6 +29,15 @@ pub const STREAM_WIDTH: u32 = 1920;
 pub const STREAM_HEIGHT: u32 = 1080;
 pub const STREAM_FPS: u32 = 30;
 pub const STREAM_BITRATE_KBPS: i32 = 5_000;
+
+/// Upper bound on decode units drained per redraw. Preserving decode order
+/// is mandatory for H.264 reference frames; the bound only stops one slow
+/// frame from freezing input handling for too long.
+pub const MAX_DECODE_UNITS_PER_REDRAW: usize = 8;
+
+/// Minimum gap between IDR recovery requests, so a broken stream cannot flood
+/// the host with keyframe requests.
+pub const IDR_REQUEST_MIN_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamSettings {
@@ -215,14 +222,82 @@ struct WorkerApp {
     renderer: VideoRenderer,
     controller: ConnectionController<LimelightTransport, SystemClock>,
     modifiers: ModifiersState,
-    scroll: ScrollCoalescer,
+    gestures: TrackpadGestureRouter,
     stream_width: u32,
     stream_height: u32,
     stream_settings: StreamSettings,
     params_tx: UnboundedSender<Result<StreamParams, String>>,
     params_rx: UnboundedReceiver<Result<StreamParams, String>>,
     fetch_pending: bool,
-    pending_swipes: Arc<Mutex<Vec<f64>>>,
+    idr_recovery: IdrRecovery,
+}
+
+/// Asks the host for a fresh IDR when the decoder reports a real failure.
+#[derive(Debug)]
+pub struct IdrRecovery {
+    last_request: Option<Instant>,
+    interval: Duration,
+}
+
+impl IdrRecovery {
+    pub fn new(interval: Duration) -> Self {
+        Self {
+            last_request: None,
+            interval,
+        }
+    }
+
+    pub fn on_batch(&mut self, batch: &DecodeBatch, now: Instant) -> bool {
+        if batch.outcome != DecodeOutcome::Failed {
+            return false;
+        }
+        if let Some(last) = self.last_request
+            && now.duration_since(last) < self.interval
+        {
+            return false;
+        }
+        self.last_request = Some(now);
+        true
+    }
+}
+
+impl Default for IdrRecovery {
+    fn default() -> Self {
+        Self::new(IDR_REQUEST_MIN_INTERVAL)
+    }
+}
+
+/// How many units were decoded and how the last one ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeBatch {
+    pub decoded: usize,
+    pub outcome: DecodeOutcome,
+}
+
+/// Decodes queued access units strictly in order.
+///
+/// Dropping a P-frame breaks the reference chain, and Sunshine sends a new
+/// IDR only when asked, so a single skipped frame would corrupt the picture
+/// until reconnection. This drains in order and reports the last outcome.
+pub fn decode_available_frames<T: StreamTransport>(
+    transport: &T,
+    renderer: &mut VideoRenderer,
+) -> DecodeBatch {
+    let mut decoded = 0;
+    let mut outcome = DecodeOutcome::AwaitingMoreData;
+    for _ in 0..MAX_DECODE_UNITS_PER_REDRAW {
+        let Some(frame) = transport.take_frame() else {
+            break;
+        };
+        outcome = renderer.decode_annex_b_as(&frame.data, frame.color_space);
+        if outcome == DecodeOutcome::Decoded {
+            decoded += 1;
+        }
+        if outcome == DecodeOutcome::Failed {
+            break;
+        }
+    }
+    DecodeBatch { decoded, outcome }
 }
 
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -246,14 +321,14 @@ impl WorkerApp {
             renderer: VideoRenderer::new()?,
             controller: ConnectionController::new(LimelightTransport::new(), SystemClock),
             modifiers: ModifiersState::empty(),
-            scroll: ScrollCoalescer::new(),
+            gestures: TrackpadGestureRouter::new(),
             stream_width: STREAM_WIDTH,
             stream_height: STREAM_HEIGHT,
             stream_settings,
             params_tx,
             params_rx,
             fetch_pending: false,
-            pending_swipes: Arc::new(Mutex::new(Vec::new())),
+            idr_recovery: IdrRecovery::default(),
         })
     }
 
@@ -298,13 +373,17 @@ impl WorkerApp {
 
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn handle_redraw(&mut self, now: Instant) {
-        if let Some(frame) = self.controller.transport.take_latest_frame() {
-            self.renderer
-                .decode_annex_b_as(&frame.data, frame.color_space);
+        let batch = decode_available_frames(&self.controller.transport, &mut self.renderer);
+        if batch.decoded > 0 {
             crate::telemetry::DECODED_FRAMES.store(
                 self.renderer.decoded_frames,
                 std::sync::atomic::Ordering::Relaxed,
             );
+        }
+        if self.idr_recovery.on_batch(&batch, now) {
+            log::warn!("decoder reported a failed picture; requesting a fresh IDR");
+            self.controller.transport.request_idr();
+            self.controller.transport.discard_until_idr();
         }
         let osd_label = self
             .controller
@@ -336,22 +415,6 @@ impl WorkerApp {
     }
 }
 
-/// Queues AppKit swipe deltas for the event loop to turn into keys.
-///
-/// The interceptor callback runs during event dispatch and must not touch
-/// the transport directly, so deltas are queued until `about_to_wait`.
-struct SwipeQueueHandler {
-    pending: Arc<Mutex<Vec<f64>>>,
-}
-
-impl SwipeHandler for SwipeQueueHandler {
-    fn on_horizontal_swipe(&self, delta_x: f64) {
-        if let Ok(mut pending) = self.pending.lock() {
-            pending.push(delta_x);
-        }
-    }
-}
-
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
 impl ApplicationHandler for WorkerApp {
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -368,12 +431,6 @@ impl ApplicationHandler for WorkerApp {
         let window = Rc::new(window);
         if !enter_native_macos_fullscreen(&window) {
             log::warn!("native fullscreen request failed");
-        }
-        let swipe_handler = SwipeQueueHandler {
-            pending: Arc::clone(&self.pending_swipes),
-        };
-        if !install_swipe_interceptor(&window, &swipe_handler) {
-            log::warn!("swipe interceptor installation failed");
         }
         let Ok(context) = softbuffer::Context::new(window.clone()) else {
             event_loop.exit();
@@ -435,12 +492,26 @@ impl ApplicationHandler for WorkerApp {
                 }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                if let Some((x, y)) = self.scroll.push(delta, phase, now) {
-                    self.controller.transport.send_scroll(x, y);
+                match self.gestures.push(delta, phase, now) {
+                    Some(GestureOutput::Scroll(x, y)) => {
+                        self.controller.transport.send_scroll(x, y);
+                    }
+                    Some(GestureOutput::Navigate(direction)) => {
+                        for key_event in browser_navigation_key_events(direction) {
+                            self.controller.transport.send_key(
+                                key_event.vk,
+                                key_event.action,
+                                key_event.modifiers,
+                            );
+                        }
+                    }
+                    None => {}
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if let Some(virtual_key) = resolve_physical_key_to_win32_vk(event.physical_key) {
+                if let Some(virtual_key) =
+                    resolve_key_to_win32_vk(event.physical_key, &event.logical_key)
+                {
                     let action = match event.state {
                         ElementState::Pressed => KEY_PRESS_ACTION,
                         ElementState::Released => KEY_RELEASE_ACTION,
@@ -464,25 +535,8 @@ impl ApplicationHandler for WorkerApp {
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        if let Some((x, y)) = self.scroll.poll_flush(now) {
+        if let Some((x, y)) = self.gestures.poll_flush(now) {
             self.controller.transport.send_scroll(x, y);
-        }
-
-        let swipes: Vec<f64> = self
-            .pending_swipes
-            .lock()
-            .map(|mut pending| std::mem::take(&mut *pending))
-            .unwrap_or_default();
-        for delta_x in swipes {
-            if let Some(direction) = swipe_direction_to_browser_navigation(delta_x) {
-                for key_event in browser_navigation_key_events(direction) {
-                    self.controller.transport.send_key(
-                        key_event.vk,
-                        key_event.action,
-                        key_event.modifiers,
-                    );
-                }
-            }
         }
 
         self.request_params(now);
@@ -496,7 +550,7 @@ impl ApplicationHandler for WorkerApp {
 
         let wake = match (
             self.controller.next_wake_deadline(),
-            self.scroll.next_deadline(),
+            self.gestures.next_deadline(),
         ) {
             (Some(first), Some(second)) => Some(first.min(second)),
             (first, second) => first.or(second),
@@ -563,6 +617,9 @@ mod tests {
         connected: bool,
         stop_count: u32,
         start_count: u32,
+        frames: std::sync::Mutex<std::collections::VecDeque<VideoFramePacket>>,
+        idr_requests: std::sync::atomic::AtomicU32,
+        discarded: std::sync::atomic::AtomicU32,
     }
 
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -591,8 +648,24 @@ mod tests {
             0
         }
         // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-        fn take_latest_frame(&self) -> Option<VideoFramePacket> {
-            None
+        fn take_frame(&self) -> Option<VideoFramePacket> {
+            self.frames
+                .lock()
+                .ok()
+                .and_then(|mut frames| frames.pop_front())
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn request_idr(&self) {
+            self.idr_requests
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        fn discard_until_idr(&self) {
+            if let Ok(mut frames) = self.frames.lock() {
+                frames.clear();
+            }
+            self.discarded
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
         fn send_mouse_position(&self, x: i16, y: i16, width: i16, height: i16) {
@@ -679,5 +752,84 @@ mod tests {
         let mut controller = ConnectionController::new(FakeTransport::default(), clock);
         controller.on_occluded(true);
         assert_eq!(controller.next_wake_deadline(), None);
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn encoded_frames(count: usize) -> Result<Vec<VideoFramePacket>, String> {
+        use openh264::encoder::Encoder;
+        use openh264::formats::{RgbSliceU8, YUVBuffer};
+
+        let width = 64usize;
+        let height = 64usize;
+        let rgb = vec![0u8; width * height * 3];
+        let source = YUVBuffer::from_rgb_source(RgbSliceU8::new(&rgb, (width, height)));
+        let mut encoder = Encoder::new().map_err(|error| error.to_string())?;
+        let mut frames = Vec::with_capacity(count);
+        for sequence in 0..count {
+            let data = encoder
+                .encode(&source)
+                .map_err(|error| error.to_string())?
+                .to_vec();
+            frames.push(VideoFramePacket {
+                seq: sequence as u64,
+                data,
+                is_idr: sequence == 0,
+                color_space: 1,
+            });
+        }
+        Ok(frames)
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_decode_drains_every_queued_frame_in_order() -> Result<(), String> {
+        let transport = FakeTransport::default();
+        {
+            let mut queue = transport
+                .frames
+                .lock()
+                .map_err(|_| "frame queue poisoned".to_string())?;
+            for packet in encoded_frames(3)? {
+                queue.push_back(packet);
+            }
+        }
+        let mut renderer = VideoRenderer::new()?;
+        let batch = decode_available_frames(&transport, &mut renderer);
+        assert_eq!(batch.decoded, 3);
+        assert_eq!(batch.outcome, DecodeOutcome::Decoded);
+        let queue = transport
+            .frames
+            .lock()
+            .map_err(|_| "frame queue poisoned".to_string())?;
+        assert!(queue.is_empty());
+        Ok(())
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_decode_failure_requests_idr_at_most_once_per_interval() -> Result<(), String> {
+        let transport = FakeTransport::default();
+        transport
+            .frames
+            .lock()
+            .map_err(|_| "frame queue poisoned".to_string())?
+            .push_back(VideoFramePacket {
+                seq: 0,
+                data: vec![0xFFu8; 64],
+                is_idr: false,
+                color_space: 1,
+            });
+        let mut renderer = VideoRenderer::new()?;
+        let batch = decode_available_frames(&transport, &mut renderer);
+        assert_eq!(batch.outcome, DecodeOutcome::Failed);
+
+        let now = Instant::now();
+        let mut recovery = IdrRecovery::default();
+        assert!(recovery.on_batch(&batch, now));
+        assert!(!recovery.on_batch(&batch, now + Duration::from_millis(10)));
+        assert!(recovery.on_batch(&batch, now + IDR_REQUEST_MIN_INTERVAL));
+        Ok(())
     }
 }

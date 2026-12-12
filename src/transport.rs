@@ -116,14 +116,15 @@ impl FrameQueue {
         self.dropped_units
     }
 
-    /// Removes every queued packet except the newest one and returns it.
-    /// Stale P-frames must never block the newest frame behind them.
-    pub fn take_latest(&mut self) -> Option<VideoFramePacket> {
-        let latest = self.packets.pop_back()?;
-        let stale_count = self.packets.len() as u64;
+    /// Drops everything queued and accepts only a fresh IDR.
+    ///
+    /// Used after a decode failure: every queued P-frame references the
+    /// broken picture, so replaying them cannot recover. The host is asked
+    /// for a new IDR separately.
+    pub fn reset_to_idr(&mut self) {
+        self.dropped_units += self.packets.len() as u64;
         self.packets.clear();
-        self.dropped_units += stale_count;
-        Some(latest)
+        self.needs_idr = true;
     }
 }
 
@@ -139,11 +140,11 @@ pub trait StreamTransport: Send {
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn rx_units(&self) -> u64;
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-    fn take_frame(&self) -> Option<VideoFramePacket> {
-        self.take_latest_frame()
-    }
+    fn take_frame(&self) -> Option<VideoFramePacket>;
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-    fn take_latest_frame(&self) -> Option<VideoFramePacket>;
+    fn request_idr(&self);
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn discard_until_idr(&self);
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn send_mouse_position(&self, x: i16, y: i16, reference_width: i16, reference_height: i16);
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -438,11 +439,23 @@ impl StreamTransport for LimelightTransport {
     }
 
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-    fn take_latest_frame(&self) -> Option<VideoFramePacket> {
-        self.queue
-            .lock()
-            .ok()
-            .and_then(|mut queue| queue.take_latest())
+    fn take_frame(&self) -> Option<VideoFramePacket> {
+        self.queue.lock().ok().and_then(|mut queue| queue.pop())
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn request_idr(&self) {
+        if self.is_connected() {
+            // SAFETY: LiRequestIdrFrame is safe to call while a connection is active.
+            unsafe { LiRequestIdrFrame() };
+        }
+    }
+
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn discard_until_idr(&self) {
+        if let Ok(mut queue) = self.queue.lock() {
+            queue.reset_to_idr();
+        }
     }
 
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -534,25 +547,17 @@ mod tests {
     // @verifies C012
     #[test]
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-    fn c012_take_latest_drops_stale_frames_behind_the_newest() {
+    fn c012_reset_to_idr_drops_the_broken_reference_chain() {
         let mut queue = FrameQueue::new(8);
         assert_eq!(queue.push(frame(1, true)), PushOutcome::Accepted);
         assert_eq!(queue.push(frame(2, false)), PushOutcome::Accepted);
         assert_eq!(queue.push(frame(3, false)), PushOutcome::Accepted);
-        assert_eq!(queue.take_latest().map(|packet| packet.seq), Some(3));
+        queue.reset_to_idr();
         assert!(queue.is_empty());
-        assert_eq!(queue.dropped_units(), 2);
-        assert!(queue.take_latest().is_none());
-    }
-
-    // @verifies C012
-    #[test]
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-    fn c012_take_latest_returns_the_only_queued_idr() {
-        let mut queue = FrameQueue::new(8);
-        assert_eq!(queue.push(frame(7, true)), PushOutcome::Accepted);
-        assert_eq!(queue.take_latest().map(|packet| packet.seq), Some(7));
-        assert!(queue.is_empty());
-        assert_eq!(queue.dropped_units(), 0);
+        assert!(queue.needs_idr());
+        assert_eq!(queue.dropped_units(), 3);
+        assert_eq!(queue.push(frame(4, false)), PushOutcome::DroppedUntilIdr);
+        assert_eq!(queue.push(frame(5, true)), PushOutcome::Accepted);
+        assert_eq!(queue.pop().map(|packet| packet.seq), Some(5));
     }
 }

@@ -15,12 +15,23 @@ const OSD_PADDING_X: usize = 16;
 const OSD_PADDING_Y: usize = 10;
 const OSD_TOP_MARGIN: usize = 20;
 
+/// Result of submitting one access unit to the decoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecodeOutcome {
+    Decoded,
+    AwaitingMoreData,
+    Failed,
+}
+
 pub struct VideoRenderer {
     decoder: Decoder,
     pub frame_xrgb: Vec<u32>,
     pub frame_w: usize,
     pub frame_h: usize,
     pub decoded_frames: u64,
+    scaled_row: Vec<u32>,
+    horizontal_map: ScaleMap,
+    vertical_map: ScaleMap,
 }
 
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -33,18 +44,27 @@ impl VideoRenderer {
             frame_w: 0,
             frame_h: 0,
             decoded_frames: 0,
+            scaled_row: Vec::new(),
+            horizontal_map: ScaleMap::default(),
+            vertical_map: ScaleMap::default(),
         })
     }
 
-    pub fn decode_annex_b(&mut self, nal_bytes: &[u8]) -> bool {
-        self.decode_annex_b_as(nal_bytes, 0)
+    pub fn decode_annex_b(&mut self, nal_bytes: &[u8]) -> DecodeOutcome {
+        self.decode_annex_b_as(nal_bytes, 1)
     }
 
     /// Decodes one access unit and converts it with the matrix the host
     /// declared for that frame.
-    pub fn decode_annex_b_as(&mut self, nal_bytes: &[u8], color_space_byte: u8) -> bool {
-        let Ok(Some(yuv)) = self.decoder.decode(nal_bytes) else {
-            return false;
+    ///
+    /// The three outcomes are distinct because only a real decode failure
+    /// justifies asking the host for a fresh IDR: "no picture yet" is the
+    /// normal result while SPS/PPS-only data is being parsed.
+    pub fn decode_annex_b_as(&mut self, nal_bytes: &[u8], color_space_byte: u8) -> DecodeOutcome {
+        let yuv = match self.decoder.decode(nal_bytes) {
+            Ok(Some(yuv)) => yuv,
+            Ok(None) => return DecodeOutcome::AwaitingMoreData,
+            Err(_) => return DecodeOutcome::Failed,
         };
         let (width, height) = yuv.dimensions();
         let (y_stride, u_stride, v_stride) = yuv.strides();
@@ -66,11 +86,15 @@ impl VideoRenderer {
             stream_color_space_for(color_space_byte),
         );
         self.decoded_frames += 1;
-        true
+        DecodeOutcome::Decoded
     }
 
+    /// Draws the latest decoded frame into the surface, letterboxing to keep
+    /// the stream's aspect ratio instead of stretching it to the window.
+    ///
+    /// The 1:1 fast path is used when the surfaces already match.
     pub fn composite_to_surface(
-        &self,
+        &mut self,
         destination: &mut [u32],
         destination_width: usize,
         destination_height: usize,
@@ -79,24 +103,165 @@ impl VideoRenderer {
         if destination_width == 0 || destination_height == 0 {
             return;
         }
-        if self.frame_w > 0 && self.frame_h > 0 && !self.frame_xrgb.is_empty() {
-            for y in 0..destination_height {
-                let source_y = (y * self.frame_h) / destination_height;
-                let source_row = source_y * self.frame_w;
-                let destination_row = y * destination_width;
-                for x in 0..destination_width {
-                    let source_x = (x * self.frame_w) / destination_width;
-                    destination[destination_row + x] = self.frame_xrgb[source_row + source_x];
-                }
-            }
-        } else {
+        if destination.len() < destination_width * destination_height {
+            return;
+        }
+        if self.frame_w == 0 || self.frame_h == 0 || self.frame_xrgb.is_empty() {
             destination.fill(BACKGROUND_COLOR);
+        } else if self.frame_w == destination_width && self.frame_h == destination_height {
+            destination[..self.frame_xrgb.len()].copy_from_slice(&self.frame_xrgb);
+        } else {
+            self.draw_letterboxed(destination, destination_width, destination_height);
         }
 
         if let Some(text) = osd_text {
             draw_osd_badge(destination, destination_width, destination_height, text);
         }
     }
+
+    fn draw_letterboxed(
+        &mut self,
+        destination: &mut [u32],
+        destination_width: usize,
+        destination_height: usize,
+    ) {
+        destination.fill(BACKGROUND_COLOR);
+        let viewport = fit_viewport(
+            self.frame_w,
+            self.frame_h,
+            destination_width,
+            destination_height,
+        );
+        if viewport.width == 0 || viewport.height == 0 {
+            return;
+        }
+
+        self.horizontal_map = ScaleMap::build(self.frame_w, viewport.width);
+        self.vertical_map = ScaleMap::build(self.frame_h, viewport.height);
+        self.scaled_row
+            .resize(viewport.width * self.frame_h, BACKGROUND_COLOR);
+
+        for source_row_index in 0..self.frame_h {
+            let source_row = &self.frame_xrgb[source_row_index * self.frame_w..][..self.frame_w];
+            let destination_row =
+                &mut self.scaled_row[source_row_index * viewport.width..][..viewport.width];
+            self.horizontal_map.resize_row(source_row, destination_row);
+        }
+
+        for destination_row_index in 0..viewport.height {
+            let y0 = self.vertical_map.first[destination_row_index];
+            let y1 = self.vertical_map.second[destination_row_index];
+            let weight = u32::from(self.vertical_map.weight[destination_row_index]);
+            let row0 = &self.scaled_row[y0 * viewport.width..][..viewport.width];
+            let row1 = &self.scaled_row[y1 * viewport.width..][..viewport.width];
+            let output_start =
+                (viewport.y + destination_row_index) * destination_width + viewport.x;
+            let output = &mut destination[output_start..][..viewport.width];
+            for (x, pixel) in output.iter_mut().enumerate() {
+                *pixel = blend_xrgb(row0[x], row1[x], weight);
+            }
+        }
+    }
+}
+
+/// Destination rectangle that keeps the source aspect ratio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Viewport {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+/// Centers the source inside the destination without stretching it.
+pub fn fit_viewport(
+    source_width: usize,
+    source_height: usize,
+    destination_width: usize,
+    destination_height: usize,
+) -> Viewport {
+    if source_width == 0 || source_height == 0 || destination_width == 0 || destination_height == 0
+    {
+        return Viewport {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+    }
+    let width_limited = destination_width * source_height <= destination_height * source_width;
+    if width_limited {
+        let height =
+            (source_height * destination_width / source_width).clamp(1, destination_height);
+        Viewport {
+            x: 0,
+            y: (destination_height - height) / 2,
+            width: destination_width,
+            height,
+        }
+    } else {
+        let width = (source_width * destination_height / source_height).clamp(1, destination_width);
+        Viewport {
+            x: (destination_width - width) / 2,
+            y: 0,
+            width,
+            height: destination_height,
+        }
+    }
+}
+
+/// Precomputed linear sampling positions for one axis.
+#[derive(Debug, Default)]
+struct ScaleMap {
+    first: Vec<usize>,
+    second: Vec<usize>,
+    weight: Vec<u16>,
+}
+
+impl ScaleMap {
+    fn build(source_len: usize, destination_len: usize) -> Self {
+        if source_len == 0 || destination_len == 0 {
+            return Self::default();
+        }
+        let mut map = Self {
+            first: Vec::with_capacity(destination_len),
+            second: Vec::with_capacity(destination_len),
+            weight: Vec::with_capacity(destination_len),
+        };
+        let max_fixed = (source_len as u64 - 1) * 256;
+        for index in 0..destination_len {
+            let centered = ((index as u64 * 2 + 1) * source_len as u64 * 256
+                / (destination_len as u64 * 2))
+                .saturating_sub(128);
+            let fixed = centered.min(max_fixed);
+            let first = (fixed >> 8) as usize;
+            map.first.push(first);
+            map.second.push((first + 1).min(source_len - 1));
+            map.weight.push((fixed & 0xFF) as u16);
+        }
+        map
+    }
+
+    fn resize_row(&self, source: &[u32], destination: &mut [u32]) {
+        for (index, pixel) in destination.iter_mut().enumerate() {
+            let first = source[self.first[index]];
+            let second = source[self.second[index]];
+            *pixel = blend_xrgb(first, second, u32::from(self.weight[index]));
+        }
+    }
+}
+
+/// Linear blend of two 0x00RRGGBB pixels; `weight_second` runs 0..=256.
+fn blend_xrgb(first: u32, second: u32, weight_second: u32) -> u32 {
+    let weight_first = 256 - weight_second;
+    let rb = ((((first & 0x00FF_00FF) as u64 * u64::from(weight_first))
+        + ((second & 0x00FF_00FF) as u64 * u64::from(weight_second)))
+        >> 8) as u32
+        & 0x00FF_00FF;
+    let green = ((((first >> 8) & 0xFF) * weight_first + (((second >> 8) & 0xFF) * weight_second))
+        >> 8)
+        & 0xFF;
+    rb | (green << 8)
 }
 
 pub struct Yuv420Frame<'a> {
@@ -162,11 +327,12 @@ pub fn yuv420_to_xrgb8888_as(frame: Yuv420Frame<'_>, output: &mut [u32], color_s
             let u_value = i32::from(u_plane[u_row + column / 2]) - 128;
             let v_value = i32::from(v_plane[v_row + column / 2]) - 128;
             let c = (y_value - 16).max(0);
-            // BT.709 limited-range coefficients (8-bit fixed point, >>8 rounding).
-            // BT.601 uses 298/409/-100/-208/-516; BT.709 uses 298/459/-55/-187/-499.
+            // Limited-range coefficients in 8-bit fixed point (>>8 rounding):
+            //   BT.601: R 1.596, G -0.391/-0.813, B 2.017
+            //   BT.709: R 1.793, G -0.213/-0.533, B 2.112
             let (r_coeff, g_u_coeff, g_v_coeff, b_coeff) = match color_space {
                 ColorSpace::Bt601 => (409, -100, -208, 516),
-                ColorSpace::Bt709 => (459, -55, -187, 499),
+                ColorSpace::Bt709 => (459, -55, -136, 541),
             };
             let r = ((298 * c + r_coeff * v_value + 128) >> 8).clamp(0, 255) as u32;
             let g = ((298 * c + g_u_coeff * u_value + g_v_coeff * v_value + 128) >> 8).clamp(0, 255)
@@ -279,7 +445,31 @@ mod tests {
         let red = (pixel >> 16) & 0xFF;
         let green = (pixel >> 8) & 0xFF;
         let blue = pixel & 0xFF;
-        assert_eq!((red, green, blue), (255, 0, 0));
+        assert_eq!(red, 255, "BT.709 red must saturate");
+        assert!(green < 16, "BT.709 red must stay near zero green");
+        assert!(blue < 16, "BT.709 red must stay near zero blue");
+
+        // A warm neutral pins the green coefficient: -0.533 for BT.709,
+        // which differs clearly from BT.601's -0.813.
+        let mut warm = vec![0u32; 4];
+        yuv420_to_xrgb8888_as(
+            Yuv420Frame {
+                y: &[100u8; 4],
+                u: &[128u8; 1],
+                v: &[200u8; 1],
+                width: 2,
+                height: 2,
+                y_stride: 2,
+                u_stride: 1,
+                v_stride: 1,
+            },
+            &mut warm,
+            ColorSpace::Bt709,
+        );
+        let warm_pixel = warm[0];
+        assert_eq!((warm_pixel >> 16) & 0xFF, 227);
+        assert_eq!((warm_pixel >> 8) & 0xFF, 60);
+        assert_eq!(warm_pixel & 0xFF, 98);
     }
 
     // @verifies C015
@@ -313,6 +503,145 @@ mod tests {
     // @verifies C015
     #[test]
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c015_corrupt_access_unit_reports_failure_but_empty_input_does_not() -> Result<(), String> {
+        let mut renderer = VideoRenderer::new()?;
+        assert_ne!(
+            renderer.decode_annex_b(&[0xFFu8; 64]),
+            DecodeOutcome::Decoded
+        );
+        assert_eq!(
+            renderer.decode_annex_b(&[]),
+            DecodeOutcome::AwaitingMoreData
+        );
+        Ok(())
+    }
+
+    // @verifies C015
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c015_composite_preserves_aspect_ratio_with_letterbox() -> Result<(), String> {
+        let mut renderer = VideoRenderer::new()?;
+        renderer.frame_w = 1920;
+        renderer.frame_h = 1080;
+        renderer.frame_xrgb = vec![0x00FF_0000; 1920 * 1080];
+
+        let viewport = fit_viewport(1920, 1080, 800, 600);
+        assert_eq!(
+            viewport,
+            Viewport {
+                x: 0,
+                y: 75,
+                width: 800,
+                height: 450
+            }
+        );
+
+        let mut surface = vec![0u32; 800 * 600];
+        renderer.composite_to_surface(&mut surface, 800, 600, None);
+        assert_eq!(surface[0], BACKGROUND_COLOR);
+        assert_eq!(surface[300 * 800 + 400], 0x00FF_0000);
+        Ok(())
+    }
+
+    // @verifies C015
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c015_upscale_blends_neighbouring_source_pixels() -> Result<(), String> {
+        let mut renderer = VideoRenderer::new()?;
+        renderer.frame_w = 2;
+        renderer.frame_h = 1;
+        renderer.frame_xrgb = vec![0x00FF_0000, 0x0000_00FF];
+
+        let mut surface = vec![0u32; 4 * 2];
+        renderer.composite_to_surface(&mut surface, 4, 2, None);
+        let row = &surface[0..4];
+        assert_eq!(row[0], 0x00FF_0000);
+        let blended = row[1];
+        let red = (blended >> 16) & 0xFF;
+        let blue = blended & 0xFF;
+        assert!(
+            red > 100 && red < 200 && blue > 50 && blue < 150,
+            "expected a blend of the two source pixels, got {blended:#08x}"
+        );
+        assert_eq!(row[3], 0x0000_00FF);
+        Ok(())
+    }
+
+    // @verifies C015
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c015_matching_surface_size_copies_pixels_unchanged() -> Result<(), String> {
+        let mut renderer = VideoRenderer::new()?;
+        renderer.frame_w = 2;
+        renderer.frame_h = 2;
+        renderer.frame_xrgb = vec![0x0011_2233, 0x0044_5566, 0x0077_8899, 0x00AA_BBCC];
+        let mut surface = vec![0u32; 4];
+        renderer.composite_to_surface(&mut surface, 2, 2, None);
+        assert_eq!(surface, renderer.frame_xrgb);
+        Ok(())
+    }
+
+    // @verifies C015
+    #[test]
+    #[ignore = "manual performance probe: run with --release --ignored"]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c015_retina_upscale_stays_within_a_frame_budget() -> Result<(), String> {
+        let mut renderer = VideoRenderer::new()?;
+        let width = 1920usize;
+        let height = 1080usize;
+        renderer.frame_w = width;
+        renderer.frame_h = height;
+        renderer.frame_xrgb = vec![0x0080_8080; width * height];
+        let mut surface = vec![0u32; 3456 * 2234];
+        let frames = 10;
+        let started = std::time::Instant::now();
+        for _ in 0..frames {
+            renderer.composite_to_surface(&mut surface, 3456, 2234, None);
+        }
+        let per_frame = started.elapsed() / frames;
+        println!("composite 1920x1080 -> 3456x2234: {per_frame:?} per frame");
+        assert!(
+            per_frame < std::time::Duration::from_millis(16),
+            "scaling too slow for 30 fps: {per_frame:?}"
+        );
+        Ok(())
+    }
+
+    // @verifies C015
+    #[test]
+    #[ignore = "manual performance probe: run with --release --ignored"]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c015_1080p_decode_and_convert_stays_within_a_frame_budget() -> Result<(), String> {
+        let width = 1920usize;
+        let height = 1080usize;
+        let rgb = vec![128u8; width * height * 3];
+        let source = YUVBuffer::from_rgb_source(RgbSliceU8::new(&rgb, (width, height)));
+        let mut encoder = Encoder::new().map_err(|error| error.to_string())?;
+        let bitstream = encoder
+            .encode(&source)
+            .map_err(|error| error.to_string())?
+            .to_vec();
+        let frames = 5;
+        let mut elapsed = std::time::Duration::ZERO;
+        for _ in 0..frames {
+            let mut renderer = VideoRenderer::new()?;
+            let started = std::time::Instant::now();
+            let outcome = renderer.decode_annex_b_as(&bitstream, 1);
+            elapsed += started.elapsed();
+            assert_eq!(outcome, DecodeOutcome::Decoded);
+        }
+        let per_frame = elapsed / frames;
+        println!("decode+convert 1920x1080: {per_frame:?} per frame");
+        assert!(
+            per_frame < std::time::Duration::from_millis(16),
+            "decoding too slow for 30 fps: {per_frame:?}"
+        );
+        Ok(())
+    }
+
+    // @verifies C015
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn c015_h264_roundtrip_produces_a_frame() -> Result<(), String> {
         let width = 64usize;
         let height = 64usize;
@@ -331,7 +660,7 @@ mod tests {
         assert!(!bitstream.is_empty());
 
         let mut renderer = VideoRenderer::new()?;
-        assert!(renderer.decode_annex_b(&bitstream));
+        assert_eq!(renderer.decode_annex_b(&bitstream), DecodeOutcome::Decoded);
         assert_eq!(renderer.frame_w, width);
         assert_eq!(renderer.frame_h, height);
         let center = renderer.frame_xrgb[(height / 2) * width + width / 2];
