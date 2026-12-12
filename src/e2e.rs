@@ -7,7 +7,7 @@ use winit::keyboard::KeyCode;
 
 use crate::app::{ConnectionController, ConnectionState, SystemClock};
 use crate::identity::ClientIdentity;
-use crate::input::keycode_to_win32_vk;
+use crate::input::{MACOS_JIS_KANA_KEYCODE, japanese_input_switch_events, keycode_to_win32_vk};
 use crate::pairing::{HttpPairingApi, PinApprovalMode, generate_pin, pair_with_host};
 use crate::render::VideoRenderer;
 use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
@@ -96,6 +96,57 @@ fn wait_for_decoded_frames(
     ))
 }
 
+/// Writes the decoded frame to a 24-bit BMP when `SUNLIGHT_E2E_DUMP_FRAME`
+/// names a path. This exists so a real E2E run can be inspected visually
+/// without a WindowServer; it is inert unless the variable is set.
+fn dump_decoded_frame_if_requested(renderer: &VideoRenderer) -> Result<(), String> {
+    let Ok(path) = std::env::var("SUNLIGHT_E2E_DUMP_FRAME") else {
+        return Ok(());
+    };
+    if renderer.frame_w == 0 || renderer.frame_h == 0 {
+        return Err("no decoded frame to dump".to_string());
+    }
+    let width = renderer.frame_w;
+    let height = renderer.frame_h;
+    let row_stride = (width * 3).div_ceil(4) * 4;
+    let pixel_bytes = row_stride
+        .checked_mul(height)
+        .and_then(|size| u32::try_from(size).ok())
+        .ok_or_else(|| "frame too large for BMP".to_string())?;
+    let file_size = 54u32
+        .checked_add(pixel_bytes)
+        .ok_or_else(|| "frame too large for BMP".to_string())?;
+
+    let mut bmp = Vec::with_capacity(file_size as usize);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&file_size.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&54u32.to_le_bytes());
+    bmp.extend_from_slice(&40u32.to_le_bytes());
+    bmp.extend_from_slice(&(width as i32).to_le_bytes());
+    bmp.extend_from_slice(&(height as i32).to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&24u16.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&pixel_bytes.to_le_bytes());
+    bmp.extend_from_slice(&2835i32.to_le_bytes());
+    bmp.extend_from_slice(&2835i32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+
+    let padding = row_stride - width * 3;
+    for y in (0..height).rev() {
+        for x in 0..width {
+            let pixel = renderer.frame_xrgb[y * width + x];
+            bmp.push((pixel & 0xFF) as u8);
+            bmp.push(((pixel >> 8) & 0xFF) as u8);
+            bmp.push(((pixel >> 16) & 0xFF) as u8);
+        }
+        bmp.extend(std::iter::repeat_n(0u8, padding));
+    }
+    std::fs::write(&path, bmp).map_err(|error| format!("failed to write {path}: {error}"))
+}
+
 fn send_input_roundtrip(
     controller: &ConnectionController<LimelightTransport, SystemClock>,
     events_log: &Path,
@@ -122,6 +173,18 @@ fn send_input_roundtrip(
     controller.transport.send_key(key_a, KEY_ACTION_DOWN, 0);
     std::thread::sleep(E2E_INPUT_SETTLE);
     controller.transport.send_key(key_a, KEY_ACTION_UP, 0);
+    // The kana key is sent as Control+Space (the macOS input-source switch
+    // chord). The host system consumes that chord itself, so no Space key
+    // event reaches the target; sending the chord without error is the
+    // observable part this harness can prove.
+    let switch_events = japanese_input_switch_events(MACOS_JIS_KANA_KEYCODE)
+        .ok_or_else(|| "JIS kana keycode has no input switch".to_string())?;
+    for key_event in switch_events {
+        controller
+            .transport
+            .send_key(key_event.vk, key_event.action, key_event.modifiers);
+        std::thread::sleep(E2E_INPUT_SETTLE);
+    }
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -190,6 +253,7 @@ pub async fn run_e2e_verify(
 
     let mut renderer = VideoRenderer::new()?;
     wait_for_decoded_frames(&mut renderer, &controller, 5, E2E_FRAME_TIMEOUT)?;
+    dump_decoded_frame_if_requested(&renderer)?;
     send_input_roundtrip(&controller, events_log_path)?;
 
     controller.on_occluded(true);

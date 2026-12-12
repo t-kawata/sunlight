@@ -13,6 +13,8 @@ fn c016_e2e_harness_and_keyable_target_contract() {
 
     let harness = fs::read_to_string("tests/run_e2e.sh").expect("e2e harness");
     assert!(harness.contains("--e2e-restart-cmd"));
+    let e2e_source = fs::read_to_string("src/e2e.rs").expect("e2e client source");
+    assert!(e2e_source.contains("japanese_input_switch_events"));
     assert!(harness.contains("curl -sS -m 10"));
     assert!(harness.contains("output_name = ${DISPLAY_ID}"));
     assert!(harness.contains("/Applications/VirtualHIDBroker.app"));

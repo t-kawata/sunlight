@@ -13,10 +13,11 @@ use winit::window::{Window, WindowId};
 use crate::identity::ClientIdentity;
 use crate::input::{
     GestureOutput, KEY_PRESS_ACTION, KEY_RELEASE_ACTION, MODIFIER_EXTENDED, TrackpadGestureRouter,
-    browser_navigation_key_events, is_extended_key, modifiers_to_limelight,
-    mouse_button_to_limelight, normalize_cursor_position, resolve_key_to_win32_vk,
+    browser_navigation_key_events, is_extended_key, japanese_input_switch_events_for,
+    modifiers_to_limelight, mouse_button_to_limelight, normalize_cursor_position,
+    resolve_key_to_win32_vk,
 };
-use crate::macos_window::enter_native_macos_fullscreen;
+use crate::macos_window::{configure_stream_input, enter_native_macos_fullscreen};
 use crate::render::{DecodeOutcome, VideoRenderer};
 use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
 use crate::transport::{LimelightTransport, StreamParams, StreamTransport};
@@ -39,17 +40,28 @@ pub const MAX_DECODE_UNITS_PER_REDRAW: usize = 8;
 /// the host with keyframe requests.
 pub const IDR_REQUEST_MIN_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Interval between quality-refresh keyframe requests while streaming.
+///
+/// Sunshine's macOS encoder sets `MaxKeyFrameInterval` to infinity and sends
+/// an IDR only when a client asks. Static content therefore keeps whatever
+/// quality it had when the last keyframe was encoded: VNC-style refinement
+/// never happens. A periodic IDR gives the rate controller a full frame to
+/// repaint, which is what makes a static desktop sharpen again.
+pub const IDR_REFRESH_INTERVAL: Duration = Duration::from_millis(2500);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamSettings {
     pub fps: u32,
     pub bitrate_kbps: i32,
+    pub idr_refresh_ms: u64,
 }
 
 impl StreamSettings {
-    pub fn new(fps: u32, bitrate_mbps: u32) -> Self {
+    pub fn new(fps: u32, bitrate_mbps: u32, idr_refresh_ms: u64) -> Self {
         Self {
             fps,
             bitrate_kbps: (bitrate_mbps * 1_000) as i32,
+            idr_refresh_ms,
         }
     }
 }
@@ -59,6 +71,7 @@ impl Default for StreamSettings {
         Self {
             fps: STREAM_FPS,
             bitrate_kbps: STREAM_BITRATE_KBPS,
+            idr_refresh_ms: IDR_REFRESH_INTERVAL.as_millis() as u64,
         }
     }
 }
@@ -229,41 +242,61 @@ struct WorkerApp {
     params_tx: UnboundedSender<Result<StreamParams, String>>,
     params_rx: UnboundedReceiver<Result<StreamParams, String>>,
     fetch_pending: bool,
-    idr_recovery: IdrRecovery,
+    idr_requests: IdrRequests,
 }
 
-/// Asks the host for a fresh IDR when the decoder reports a real failure.
+/// Schedules keyframe requests for two reasons: repairing decode failures and
+/// refreshing static content that would otherwise never be re-encoded.
 #[derive(Debug)]
-pub struct IdrRecovery {
+pub struct IdrRequests {
     last_request: Option<Instant>,
-    interval: Duration,
+    recovery_interval: Duration,
+    refresh_interval: Duration,
 }
 
-impl IdrRecovery {
-    pub fn new(interval: Duration) -> Self {
+impl IdrRequests {
+    pub fn new(recovery_interval: Duration, refresh_interval: Duration) -> Self {
         Self {
             last_request: None,
-            interval,
+            recovery_interval,
+            refresh_interval,
         }
     }
 
-    pub fn on_batch(&mut self, batch: &DecodeBatch, now: Instant) -> bool {
-        if batch.outcome != DecodeOutcome::Failed {
-            return false;
-        }
+    /// Returns true when a failed decode should trigger an IDR request.
+    pub fn on_decode_failure(&mut self, now: Instant) -> bool {
         if let Some(last) = self.last_request
-            && now.duration_since(last) < self.interval
+            && now.duration_since(last) < self.recovery_interval
         {
             return false;
         }
         self.last_request = Some(now);
         true
     }
+
+    /// Returns true when the periodic quality refresh is due.
+    pub fn on_streaming_tick(&mut self, now: Instant) -> bool {
+        let due = match self.last_request {
+            Some(last) => now.duration_since(last) >= self.refresh_interval,
+            None => true,
+        };
+        if due {
+            self.last_request = Some(now);
+        }
+        due
+    }
+
+    pub fn on_batch(&mut self, batch: &DecodeBatch, now: Instant) -> bool {
+        if batch.outcome != DecodeOutcome::Failed {
+            return false;
+        }
+        self.on_decode_failure(now)
+    }
 }
 
-impl Default for IdrRecovery {
+impl Default for IdrRequests {
     fn default() -> Self {
-        Self::new(IDR_REQUEST_MIN_INTERVAL)
+        Self::new(IDR_REQUEST_MIN_INTERVAL, IDR_REFRESH_INTERVAL)
     }
 }
 
@@ -311,6 +344,10 @@ impl WorkerApp {
         stream_settings: StreamSettings,
     ) -> Result<Self, String> {
         let (params_tx, params_rx) = unbounded_channel();
+        let idr_requests = IdrRequests::new(
+            IDR_REQUEST_MIN_INTERVAL,
+            Duration::from_millis(stream_settings.idr_refresh_ms),
+        );
         Ok(Self {
             runtime,
             host_ip,
@@ -328,7 +365,7 @@ impl WorkerApp {
             params_tx,
             params_rx,
             fetch_pending: false,
-            idr_recovery: IdrRecovery::default(),
+            idr_requests,
         })
     }
 
@@ -380,10 +417,14 @@ impl WorkerApp {
                 std::sync::atomic::Ordering::Relaxed,
             );
         }
-        if self.idr_recovery.on_batch(&batch, now) {
+        if self.idr_requests.on_batch(&batch, now) {
             log::warn!("decoder reported a failed picture; requesting a fresh IDR");
             self.controller.transport.request_idr();
             self.controller.transport.discard_until_idr();
+        } else if self.controller.state == ConnectionState::Streaming
+            && self.idr_requests.on_streaming_tick(now)
+        {
+            self.controller.transport.request_idr();
         }
         let osd_label = self
             .controller
@@ -428,6 +469,7 @@ impl ApplicationHandler for WorkerApp {
             event_loop.exit();
             return;
         };
+        configure_stream_input(&window);
         let window = Rc::new(window);
         if !enter_native_macos_fullscreen(&window) {
             log::warn!("native fullscreen request failed");
@@ -509,7 +551,23 @@ impl ApplicationHandler for WorkerApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if let Some(virtual_key) =
+                let switch_events =
+                    japanese_input_switch_events_for(event.physical_key, &event.logical_key);
+                if event.state == ElementState::Pressed
+                    && let Some(switch_events) = switch_events
+                {
+                    // A synthetic kana key never switches the host input
+                    // source, so the JIS keys are sent as the macOS
+                    // Control+Space chord that does. The key release is
+                    // swallowed: the chord carries its own press and release.
+                    for key_event in switch_events {
+                        self.controller.transport.send_key(
+                            key_event.vk,
+                            key_event.action,
+                            key_event.modifiers,
+                        );
+                    }
+                } else if let Some(virtual_key) =
                     resolve_key_to_win32_vk(event.physical_key, &event.logical_key)
                 {
                     let action = match event.state {
@@ -826,10 +884,46 @@ mod tests {
         assert_eq!(batch.outcome, DecodeOutcome::Failed);
 
         let now = Instant::now();
-        let mut recovery = IdrRecovery::default();
-        assert!(recovery.on_batch(&batch, now));
-        assert!(!recovery.on_batch(&batch, now + Duration::from_millis(10)));
-        assert!(recovery.on_batch(&batch, now + IDR_REQUEST_MIN_INTERVAL));
+        let mut requests = IdrRequests::default();
+        assert!(requests.on_batch(&batch, now));
+        assert!(!requests.on_batch(&batch, now + Duration::from_millis(10)));
+        assert!(requests.on_batch(&batch, now + IDR_REQUEST_MIN_INTERVAL));
         Ok(())
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_stream_settings_carry_the_idr_refresh_interval() {
+        let settings = StreamSettings::new(30, 5, 1500);
+        assert_eq!(settings.idr_refresh_ms, 1500);
+        assert_eq!(StreamSettings::default().idr_refresh_ms, 2500);
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_static_content_is_refreshed_by_a_periodic_idr() {
+        let now = Instant::now();
+        let mut requests = IdrRequests::default();
+        assert!(
+            requests.on_streaming_tick(now),
+            "the first streamed frame may request a refresh"
+        );
+        assert!(!requests.on_streaming_tick(now + Duration::from_secs(1)));
+        assert!(requests.on_streaming_tick(now + IDR_REFRESH_INTERVAL));
+        assert!(!requests.on_streaming_tick(now + IDR_REFRESH_INTERVAL + Duration::from_millis(1)));
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_recovery_and_refresh_share_one_request_timer() {
+        let now = Instant::now();
+        let mut requests = IdrRequests::default();
+        assert!(requests.on_streaming_tick(now));
+        assert!(!requests.on_decode_failure(now + Duration::from_millis(500)));
+        assert!(requests.on_streaming_tick(now + IDR_REFRESH_INTERVAL));
+        assert!(!requests.on_decode_failure(now + IDR_REFRESH_INTERVAL));
     }
 }

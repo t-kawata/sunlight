@@ -29,6 +29,10 @@ pub struct Cli {
     #[arg(short = 'b', long = "bitrate", default_value_t = 5, value_parser = clap::value_parser!(u32).range(1..=50))]
     pub bitrate_mbps: u32,
 
+    /// Periodic keyframe (IDR) refresh interval in milliseconds (100-60000)
+    #[arg(short = 'i', long = "idr-refresh-ms", default_value_t = 2500, value_parser = clap::value_parser!(u64).range(100..=60000))]
+    pub idr_refresh_ms: u64,
+
     /// Internal mode: spawn one native fullscreen Space worker for one host
     #[arg(long, hide = true)]
     pub window_worker: bool,
@@ -70,7 +74,12 @@ pub struct Cli {
     pub version_flag: Option<bool>,
 }
 
-pub fn worker_arguments(host: &DiscoveredHost, fps: u32, bitrate_mbps: u32) -> Vec<String> {
+pub fn worker_arguments(
+    host: &DiscoveredHost,
+    fps: u32,
+    bitrate_mbps: u32,
+    idr_refresh_ms: u64,
+) -> Vec<String> {
     vec![
         "--window-worker".to_string(),
         "--ip".to_string(),
@@ -81,6 +90,8 @@ pub fn worker_arguments(host: &DiscoveredHost, fps: u32, bitrate_mbps: u32) -> V
         fps.to_string(),
         "--bitrate".to_string(),
         bitrate_mbps.to_string(),
+        "--idr-refresh-ms".to_string(),
+        idr_refresh_ms.to_string(),
     ]
 }
 
@@ -90,9 +101,10 @@ pub fn build_worker_command(
     config_dir: Option<&Path>,
     fps: u32,
     bitrate_mbps: u32,
+    idr_refresh_ms: u64,
 ) -> Command {
     let mut command = Command::new(executable);
-    command.args(worker_arguments(host, fps, bitrate_mbps));
+    command.args(worker_arguments(host, fps, bitrate_mbps, idr_refresh_ms));
     if let Some(config_dir) = config_dir {
         command.arg("--config-dir").arg(config_dir);
     }
@@ -113,7 +125,7 @@ mod tests {
             server_hostname: "studio".to_string(),
             paired: true,
         };
-        let command = build_worker_command(Path::new("/tmp/sunlight"), &host, None, 30, 5);
+        let command = build_worker_command(Path::new("/tmp/sunlight"), &host, None, 30, 5, 2500);
         let arguments: Vec<String> = command
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
@@ -129,7 +141,9 @@ mod tests {
                 "--fps",
                 "30",
                 "--bitrate",
-                "5"
+                "5",
+                "--idr-refresh-ms",
+                "2500"
             ]
         );
     }
@@ -143,6 +157,7 @@ mod tests {
         assert_eq!(cli.scan_ms, 500);
         assert_eq!(cli.fps, 30);
         assert_eq!(cli.bitrate_mbps, 5);
+        assert_eq!(cli.idr_refresh_ms, 2500);
         assert!(!cli.window_worker);
 
         let worker = Cli::parse_from([
@@ -156,11 +171,17 @@ mod tests {
             "24",
             "-b",
             "3",
+            "--idr-refresh-ms",
+            "1500",
         ]);
         assert!(worker.window_worker);
         assert_eq!(worker.ip.as_deref(), Some("10.0.0.2"));
         assert_eq!(worker.fps, 24);
         assert_eq!(worker.bitrate_mbps, 3);
+        assert_eq!(worker.idr_refresh_ms, 1500);
+
+        let short_idr = Cli::parse_from(["sunlight", "-i", "1500"]);
+        assert_eq!(short_idr.idr_refresh_ms, 1500);
     }
 
     // @verifies C009
@@ -185,5 +206,12 @@ mod tests {
         assert!(Cli::try_parse_from(["sunlight", "-b", "51"]).is_err());
         assert!(Cli::try_parse_from(["sunlight", "-f", "10", "-b", "1"]).is_ok());
         assert!(Cli::try_parse_from(["sunlight", "-f", "120", "-b", "50"]).is_ok());
+        assert!(Cli::try_parse_from(["sunlight", "--idr-refresh-ms", "0"]).is_err());
+        assert!(Cli::try_parse_from(["sunlight", "--idr-refresh-ms", "99"]).is_err());
+        assert!(Cli::try_parse_from(["sunlight", "--idr-refresh-ms", "60001"]).is_err());
+        assert!(Cli::try_parse_from(["sunlight", "--idr-refresh-ms", "100"]).is_ok());
+        assert!(Cli::try_parse_from(["sunlight", "--idr-refresh-ms", "60000"]).is_ok());
+        assert!(Cli::try_parse_from(["sunlight", "-i", "99"]).is_err());
+        assert!(Cli::try_parse_from(["sunlight", "-i", "100"]).is_ok());
     }
 }

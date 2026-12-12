@@ -56,7 +56,8 @@ fn run() -> Result<(), String> {
             .ip
             .ok_or_else(|| "--ip is required with --window-worker".to_string())?;
         let name = cli.name.unwrap_or_else(|| ip.clone());
-        let stream_settings = app::StreamSettings::new(cli.fps, cli.bitrate_mbps);
+        let stream_settings =
+            app::StreamSettings::new(cli.fps, cli.bitrate_mbps, cli.idr_refresh_ms);
         return app::run_window_worker(
             runtime.handle().clone(),
             ip,
@@ -93,6 +94,7 @@ fn run() -> Result<(), String> {
         cli.config_dir.as_deref(),
         cli.fps,
         cli.bitrate_mbps,
+        cli.idr_refresh_ms,
     )?;
     Ok(())
 }
@@ -133,12 +135,20 @@ fn spawn_workers(
     config_dir: Option<&std::path::Path>,
     fps: u32,
     bitrate_mbps: u32,
+    idr_refresh_ms: u64,
 ) -> Result<(), String> {
     let executable =
         std::env::current_exe().map_err(|error| format!("failed to locate executable: {error}"))?;
     for host in hosts {
         println!("Launching worker for {} ({})...", host.label, host.ip);
-        let mut command = build_worker_command(&executable, host, config_dir, fps, bitrate_mbps);
+        let mut command = build_worker_command(
+            &executable,
+            host,
+            config_dir,
+            fps,
+            bitrate_mbps,
+            idr_refresh_ms,
+        );
         command
             .spawn()
             .map_err(|error| format!("failed to spawn worker for {}: {error}", host.ip))?;

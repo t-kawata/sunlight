@@ -150,11 +150,12 @@ Quick Start scripts.
 
 ### Japanese keyboard
 
-The かな key is forwarded to the host as the kana virtual key and switches
-the host input source when a Japanese input source is enabled on the Mac
-Studio. The 英数 key has no Windows virtual-key equivalent, so the host input
-backend cannot send it; use Control+Space or the menu bar on the Mac Studio
-to return to alphanumeric input.
+The かな and 英数 keys switch the host input source through the macOS
+Control+Space shortcut, because a synthetic kana key event never reaches the
+host input method. かな presses the chord once, 英数 presses it twice, so a
+Mac Studio with exactly two input sources (Japanese and alphanumeric) reaches
+the requested source from either state. The Mac Studio must have a Japanese
+input source enabled for this to work.
 
 ### Switch spaces
 
@@ -181,14 +182,28 @@ The defaults are 30 fps and 5 Mbps. Change them on the MacBook Pro with
 `-f` accepts 10-120 fps. `-b` accepts 1-50 Mbps and applies to every selected
 host.
 
+`-i` / `--idr-refresh-ms` controls how often the client asks the host for a
+fresh keyframe (100-60000 ms, default 2500). Shorter values repair a corrupted
+picture sooner at the cost of more traffic; longer values save bandwidth but
+leave corruption for longer:
+
+```bash
+~/.local/bin/sunlight -i 1500
+~/.local/bin/sunlight --idr-refresh-ms 1500
+```
+
 Practical ranges at 1920×1080:
 
 | Use | Settings | Experience |
 |---|---|---|
-| Normal operation | 30 fps / 5 Mbps | Fully practical |
+| Text-heavy work on a LAN | 30 fps / 15-20 Mbps | Crisp text; recommended for browsers and editors |
+| Normal operation | 30 fps / 5 Mbps | Usable, but small text stays soft |
 | Weak network | 20-30 fps / 2-3 Mbps | Readable, but text is soft |
 | Viewing only | 10 fps / 1 Mbps | Usable, but controls feel delayed |
 | Below 10 fps or 1 Mbps | Not recommended | Crushed text and IDR stalls |
+
+If text looks permanently blurry, the bitrate is the cause, not the decoder:
+H.264 does not refine a static screen the way VNC does. Raise `-b` first.
 
 Lowering fps alone saves little bandwidth. On a weak network, lower `-b`
 first and add a lower `-f` only when motion matters less than stability.
@@ -291,9 +306,13 @@ script.
 
 If the picture is stretched, the client now letterboxes the stream to keep
 its aspect ratio. If text stays soft, the stream is bandwidth-limited rather
-than broken: raise the bitrate (`-b 15` or `-b 20` on a LAN). After a decode
-error the client asks the host for a fresh keyframe, so block corruption
-repairs itself instead of persisting until the next reconnection.
+than broken: raise the bitrate (`-b 15` or `-b 20` on a LAN). Sunshine's
+macOS encoder never emits a keyframe on its own, so the client requests one
+every 2.5 seconds; that refresh is what lets a static desktop sharpen again
+and is what makes a corrupted picture repair itself quickly.
+After a decode error the client asks for a fresh keyframe immediately and
+drops the broken frames, so block corruption repairs itself instead of
+persisting until the next reconnection.
 
 ## Manual build and test
 
