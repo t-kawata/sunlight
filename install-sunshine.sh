@@ -18,6 +18,32 @@ check_input_broker() {
   pgrep -x VirtualHIDBroker >/dev/null 2>&1
 }
 
+wait_for_input_broker() {
+  local attempt
+  for attempt in $(seq 1 60); do
+    if check_input_broker; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
+ensure_input_broker() {
+  # The server installer is the single entry point on the Mac Studio. It must
+  # repair a stopped broker itself instead of printing a follow-up command.
+  if check_input_broker; then
+    return 0
+  fi
+  echo "==> Repairing the libvirtualhid input broker"
+  if [[ ! -d "${INPUT_BROKER_APP}" || ! -f "${INPUT_BROKER_PLIST}" ]]; then
+    bash "${SCRIPT_DIR}/install-libvirtualhid.sh" --ensure
+  else
+    launchctl kickstart -k "system/dev.lizardbyte.app.libvirtualhid" || true
+  fi
+  wait_for_input_broker
+}
+
 find_homebrew() {
   local candidate
   for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
@@ -74,6 +100,12 @@ check_sunshine_log() {
   ! grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder' "${log_file}"
 }
 
+check_sunshine_input_log() {
+  local log_file="$1"
+  [[ -f "${log_file}" ]] || return 1
+  ! grep -qiE 'accessibility permission|failed to create.*accessibility|AXIsProcessTrusted|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet)' "${log_file}"
+}
+
 wait_for_sunshine_capture_ready() {
   # launchd appends to the Sunshine log, so judge only output produced after
   # this restart; earlier attempts can contain permanent failure lines.
@@ -89,6 +121,9 @@ wait_for_sunshine_capture_ready() {
     if [[ -f "${SUNSHINE_LOG}" ]]; then
       recent_log="$(tail -c "+$((start_offset + 1))" "${SUNSHINE_LOG}")"
       if printf '%s' "${recent_log}" | grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder'; then
+        return 1
+      fi
+      if printf '%s' "${recent_log}" | grep -qiE 'accessibility permission|failed to create.*accessibility|AXIsProcessTrusted|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet)'; then
         return 1
       fi
       if printf '%s' "${recent_log}" | grep -q 'Starting main loop'; then
@@ -116,10 +151,13 @@ write_sunshine_conf() {
   mkdir -p "${conf_dir}"
   touch "${conf_file}"
   temporary_file="$(mktemp)"
-  grep -vE '^(sunshine_name|origin_web_ui_allowed)[[:space:]]*=' "${conf_file}" > "${temporary_file}" || true
+  grep -vE '^(sunshine_name|origin_web_ui_allowed|keyboard|mouse|controller)[[:space:]]*=' "${conf_file}" > "${temporary_file}" || true
   {
     printf 'sunshine_name = %s\n' "${target_name}"
     printf 'origin_web_ui_allowed = lan\n'
+    printf 'keyboard = enabled\n'
+    printf 'mouse = enabled\n'
+    printf 'controller = enabled\n'
   } >> "${temporary_file}"
   mv "${temporary_file}" "${conf_file}"
   if [[ -n "${owner}" ]]; then
@@ -173,6 +211,10 @@ case "${1:-}" in
     check_sunshine_log "${2:?missing Sunshine log path}"
     exit $?
     ;;
+  --check-sunshine-input-log)
+    check_sunshine_input_log "${2:?missing Sunshine log path}"
+    exit $?
+    ;;
 esac
 
 if [[ "${EUID}" -ne 0 ]]; then
@@ -198,10 +240,7 @@ if fdesetup status | grep -q "FileVault is On"; then
   echo "WARNING: FileVault is on; cold-boot remote access requires it to be off." >&2
 fi
 ensure_sunshine_installed
-if ! check_input_broker; then
-  echo "==> Installing the libvirtualhid input broker"
-  bash "${SCRIPT_DIR}/install-libvirtualhid.sh" --ensure
-fi
+ensure_input_broker
 
 echo "==> [2/6] Building virtual display helper"
 if ! xcode-select -p >/dev/null 2>&1; then
@@ -234,9 +273,16 @@ echo "==> [5/6] Grant Screen Recording and Accessibility to sunshine in System S
 echo "    Sunshine records the responsible process from its first launch, so"
 echo "    permissions granted now only take effect after Sunshine restarts."
 echo "    Add sunshine under BOTH Screen Recording and Accessibility, then"
-echo "    press Enter here; the installer restarts Sunshine and verifies capture."
+echo "    press Enter here; this installer restarts Sunshine and the input"
+echo "    broker, then verifies capture and input itself."
 sudo -u "${TARGET_USER}" open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" || true
+sudo -u "${TARGET_USER}" open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" || true
 read -r -p "Press Enter after granting both permissions > "
+ensure_input_broker || {
+  echo "ERROR: The libvirtualhid input broker could not be started." >&2
+  echo "Installation is incomplete; rerun sudo bash install-sunshine.sh." >&2
+  exit 1
+}
 launchctl kickstart -k "gui/${TARGET_UID}/com.lizardbyte.sunshine"
 if ! wait_for_sunshine_capture_ready; then
   echo "ERROR: Sunshine still cannot capture the virtual display after the TCC restart." >&2
@@ -252,6 +298,19 @@ if ! wait_for_sunshine_capture_ready; then
   exit 1
 fi
 echo "Sunshine capture is ready."
+ensure_input_broker || {
+  echo "ERROR: The libvirtualhid input broker is not running." >&2
+  echo "Video can stream while mouse and keyboard are ignored. Installation is" >&2
+  echo "incomplete; rerun sudo bash install-sunshine.sh." >&2
+  exit 1
+}
+if ! check_sunshine_input_log "${SUNSHINE_LOG}"; then
+  echo "ERROR: Sunshine reported an input initialization failure after restart." >&2
+  echo "Confirm /opt/homebrew/bin/sunshine is enabled under BOTH Screen Recording" >&2
+  echo "and Accessibility in System Settings, then rerun this installer." >&2
+  exit 1
+fi
+echo "Sunshine input is ready."
 
 echo "==> [6/6] Complete the Sunshine Web UI setup and PIN pairing."
 sudo -u "${TARGET_USER}" open "https://localhost:47990" || true
@@ -262,6 +321,17 @@ while true; do
   fi
   echo "The state file has no named_devices entry yet; complete PIN pairing first."
 done
+
+# The Web UI writes the user config, but Sunshine creates virtual keyboard and
+# mouse devices through the broker at stream startup. Repair and re-verify the
+# broker before declaring installation complete.
+ensure_input_broker || {
+  echo "ERROR: The libvirtualhid input broker stopped before installation completed." >&2
+  echo "Installation is incomplete; rerun sudo bash install-sunshine.sh." >&2
+  exit 1
+}
+# The broker may have been repaired after pairing-state sync; restart Sunshine
+# once more only through the kickstart below so it binds the live broker.
 
 cp -R "${USER_CONF_DIR}/"* "${ROOT_CONF_DIR}/"
 chown -R root:wheel "${ROOT_CONF_DIR}"

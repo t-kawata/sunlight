@@ -140,11 +140,23 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
     let script = fs::read_to_string("install-sunshine.sh").expect("server installer script");
     for required in [
         "check_sunshine_log",
+        "check_sunshine_input_log",
+        "ensure_input_broker",
+        "wait_for_input_broker",
+        "launchctl kickstart -k \"system/dev.lizardbyte.app.libvirtualhid\"",
+        "keyboard = enabled",
+        "mouse = enabled",
+        "controller = enabled",
+        "Privacy_Accessibility",
         "No screen capture permission",
         "Unable to find display or encoder",
+        "No gamepad input is available",
+        r"gamepads\.virtualhid-not-available",
         "wait_for_sunshine_capture_ready",
         "Sunshine capture is ready.",
+        "Sunshine input is ready.",
         "--check-sunshine-log",
+        "--check-sunshine-input-log",
     ] {
         assert!(
             script.contains(required),
@@ -156,8 +168,20 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "Press Enter after granting both permissions",
         "launchctl kickstart -k \"gui/${TARGET_UID}/com.lizardbyte.sunshine\"",
         "wait_for_sunshine_capture_ready",
+        "Sunshine input is ready.",
         "Press Enter after pairing completes",
     ];
+    for forbidden in [
+        "install-libvirtualhid.sh --check",
+        "sudo launchctl kickstart -k system/dev.lizardbyte.app.libvirtualhid",
+        "Start it with:",
+        "Restart it with:",
+    ] {
+        assert!(
+            !script.contains(forbidden),
+            "server installer must repair input itself, not print: {forbidden}"
+        );
+    }
     let mut cursor = 0;
     for needle in ordering {
         let found = script[cursor..]
@@ -186,8 +210,13 @@ fn c018_readme_documents_the_three_setup_paths() {
         "SHA-256",
         "--request-tcc",
         "Sunshine capture is ready.",
+        "Sunshine input is ready.",
         "No screen capture permission",
         "/opt/homebrew/bin/sunshine",
+        "VirtualHIDBroker",
+        "single entry point",
+        "keyboard = enabled",
+        "mouse = enabled",
     ] {
         assert!(readme.contains(required), "README is missing: {required}");
     }

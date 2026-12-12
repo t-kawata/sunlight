@@ -29,9 +29,12 @@ cd sunlight
 sudo bash install-sunshine.sh
 ```
 
-The installer installs Sunshine, the virtual display helper, the pinned
-`libvirtualhid` input broker, Sunshine configuration, and the LaunchAgents. It
-then pauses for two things:
+`sudo bash install-sunshine.sh` is the single entry point on the Mac Studio.
+It installs Sunshine, the virtual display helper, the pinned `libvirtualhid`
+input broker, the Sunshine configuration (including `keyboard = enabled` and
+`mouse = enabled`), and the LaunchAgents, then repairs and verifies the input
+broker itself. No follow-up command on the Mac Studio is needed. It then
+pauses for two things:
 
 1. Confirm sunshine is enabled in both macOS Screen Recording and
    Accessibility lists in System Settings.
@@ -70,13 +73,22 @@ Open https://<Mac-Studio-IP>:47990 and enter PIN <pin>
 Open that URL, create or sign in to the Sunshine Web UI, enter the PIN, and
 approve the pairing.
 
-Wait for the server installer to print `Sunshine capture is ready.` before
-continuing. If the Web UI banner says `No screen capture permission` or
-`Unable to find display or encoder`, do not pair yet. Confirm
-`/opt/homebrew/bin/sunshine` is enabled in BOTH System Settings lists:
-**Privacy & Security > Screen Recording** and **Privacy & Security >
-Accessibility**. If it is missing from a list, click `+` and add Sunshine
-from `/opt/homebrew/bin/sunshine`.
+Wait for the server installer to print `Sunshine capture is ready.` and
+`Sunshine input is ready.` before continuing. If the Web UI banner says
+`No screen capture permission` or `Unable to find display or encoder`, do not
+pair yet. Confirm `/opt/homebrew/bin/sunshine` is enabled in BOTH System
+Settings lists: **Privacy & Security > Screen Recording** and **Privacy &
+Security > Accessibility**. If it is missing from a list, click `+` and add
+Sunshine from `/opt/homebrew/bin/sunshine`.
+
+Screen Recording alone does not prove input works. Sunshine sends keyboard
+and mouse events through the `VirtualHIDBroker` daemon; if that daemon stops,
+the stream shows video while every mouse click and keypress is ignored. The
+server installer starts and verifies that broker after the TCC restart and
+again before it finishes, and writes `keyboard = enabled` and
+`mouse = enabled` into the Sunshine configuration itself. You never run a
+follow-up broker command on the Mac Studio; if the installer cannot verify
+input, it stops and says so instead of declaring success.
 
 ### 3. Finish the server installation
 
@@ -197,11 +209,15 @@ The scripts handle everything else. Follow these prompts only when they appear:
 - **macOS administrator password:** used by the server installer and by the
   `libvirtualhid` broker installation. It is not a Sunshine service password.
 - **Screen Recording and Accessibility dialogs:** approve them. The installer
-  restarts Sunshine and verifies capture. A banner that still says
-  `No screen capture permission` means `/opt/homebrew/bin/sunshine` is not
-  enabled in both System Settings lists, or it was added after Sunshine's
-  first launch and has not been restarted yet. If macOS says a restart is
-  required, restart the terminal and run the same command again.
+  restarts Sunshine and the input broker, then verifies capture and input
+  itself. A banner that still says `No screen capture permission` means
+  `/opt/homebrew/bin/sunshine` is not enabled in both System Settings lists,
+  or it was added after Sunshine's first launch and has not been restarted
+  yet. If the picture streams but mouse and keyboard do nothing, rerun
+  `sudo bash install-sunshine.sh` on the Mac Studio: it repairs the broker,
+  re-enables keyboard and mouse input in the configuration, restarts Sunshine,
+  and re-verifies. If macOS says a restart is required, restart the terminal
+  and run the same command again.
 - **Sunshine Web UI pairing:** enter the PIN printed by the client, approve it,
   then press Enter in the server installer.
 - **Homebrew or Xcode Command Line Tools missing:** the scripts stop and print
@@ -238,7 +254,30 @@ bash setup-local-e2e.sh --download-only
 ```
 
 The `libvirtualhid` machine license is required for virtual gamepads. The
-keyboard and mouse path used by Sunlight does not require that license.
+keyboard and mouse path used by Sunlight does not require that license, but
+it does require the broker daemon to be running. A stopped broker leaves a
+perfect video stream with completely dead input; a stopped broker is not a
+license problem.
+
+## Troubleshooting: video works, input does not
+
+Video without input means the `VirtualHIDBroker` daemon is stopped, Sunshine
+was never granted Accessibility, or keyboard/mouse input is disabled in the
+Sunshine configuration. On the Mac Studio, the only repair command is the
+installer itself:
+
+```bash
+sudo bash install-sunshine.sh
+```
+
+It installs or restarts the broker, writes `keyboard = enabled` and
+`mouse = enabled` into both Sunshine configuration trees, restarts Sunshine,
+and verifies capture and input. It prints `Sunshine input is ready.` only
+after the broker is running and Sunshine reports no input initialization
+failure. No `--check` command, `launchctl` command, or Web UI Input toggle is
+required; the installer owns all of them. The only human actions remain the
+two macOS permission toggles and the PIN approval, both prompted by the
+script.
 
 ## Manual build and test
 

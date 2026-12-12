@@ -26,7 +26,7 @@ cd sunlight
 sudo bash install-sunshine.sh
 ```
 
-インストーラはSunshine、仮想ディスプレイ用ヘルパー、ピン留めされた`libvirtualhid`入力ブローカー、Sunshineの設定、およびLaunchAgentsをインストールします。その後、以下の2つの理由で一時停止します。
+`sudo bash install-sunshine.sh` はMac Studioにおける唯一の入口です。Sunshine、仮想ディスプレイ用ヘルパー、ピン留めされた`libvirtualhid`入力ブローカー、Sunshineの設定（`keyboard = enabled` と `mouse = enabled` を含む）、およびLaunchAgentsをインストールし、入力ブローカー自身を修復・検証します。Mac Studioで追加コマンドを実行する必要はありません。その後、以下の2つの理由で一時停止します。
 
 1. macOSの「画面収録」と「アクセシビリティ」の両方で、Sunshineが有効になっていることを確認します。
 2. インストーラをSunshine Web UIのペアリングプロンプトで待機させたままにします。
@@ -54,7 +54,9 @@ Open https://<Mac-Studio-IP>:47990 and enter PIN <pin>
 
 そのURLを開き、Sunshine Web UIを作成またはサインインし、PINを入力してペアリングを承認してください。
 
-サーバーインストーラが `Sunshine capture is ready.` を表示してから先へ進んでください。Web UI上部に `No screen capture permission` や `Unable to find display or encoder` が表示されている場合は、まだペアリングしないでください。システム設定の「画面収録」と「アクセシビリティ」の両方で `/opt/homebrew/bin/sunshine` が有効になっているか確認してください。表示されない場合は、両リストの「+」からSunshineを追加してください。
+サーバーインストーラが `Sunshine capture is ready.` と `Sunshine input is ready.` の両方を表示してから先へ進んでください。Web UI上部に `No screen capture permission` や `Unable to find display or encoder` が表示されている場合は、まだペアリングしないでください。システム設定の「画面収録」と「アクセシビリティ」の両方で `/opt/homebrew/bin/sunshine` が有効になっているか確認してください。表示されない場合は、両リストの「+」からSunshineを追加してください。
+
+画面収録が許可されても入力が効くとは限りません。Sunshineはキーボードとマウスのイベントを `VirtualHIDBroker` デーモン経由で送ります。このデーモンが停止していると、映像だけが映り、マウスクリックもキー入力もすべて無視されます。サーバーインストーラはTCC再起動後と完了前にブローカーを起動・検証し、Sunshine設定に `keyboard = enabled` と `mouse = enabled` を書き込みます。Mac Studioでブローカー用コマンドを手動実行する必要はありません。インストーラが入力を検証できない場合は、成功と偽らず停止します。
 
 ### 3. サーバーインストールの完了
 
@@ -156,7 +158,7 @@ bash setup-local-e2e.sh
 それ以外の処理はすべてスクリプトが担当します。次のプロンプトが表示された場合のみ、それに従ってください。
 
 - **macOS管理者パスワード：** サーバーインストーラと`libvirtualhid`ブローカーのインストールで使用されます。Sunshineサービスのパスワードではありません。
-- **画面収録およびアクセシビリティのダイアログ：** 承認してください。インストーラがSunshineを再起動して画面キャプチャを検証します。Web UIに `No screen capture permission` が残っている場合は、システム設定の「画面収録」と「アクセシビリティ」の両方で `/opt/homebrew/bin/sunshine` が有効か確認してください。入力しただけでは許可されません。macOSが再起動を必要とすると表示した場合は、ターミナルを再起動し、同じコマンドを再実行してください。
+- **画面収録およびアクセシビリティのダイアログ：** 承認してください。インストーラがSunshineと入力ブローカーを再起動し、画面キャプチャと入力を検証します。Web UIに `No screen capture permission` が残っている場合は、システム設定の「画面収録」と「アクセシビリティ」の両方で `/opt/homebrew/bin/sunshine` が有効か確認してください。入力しただけでは許可されません。映像は映るのにマウスとキーボードが効かない場合は、Mac Studioで `sudo bash install-sunshine.sh` を再実行してください。ブローカーの修復、設定へのキーボード／マウス入力の再有効化、Sunshineの再起動と再検証をインストーラが行います。macOSが再起動を必要とすると表示した場合は、ターミナルを再起動し、同じコマンドを再実行してください。
 - **Sunshine Web UIのペアリング：** クライアントが表示したPINを入力し、承認してから、サーバーインストーラでEnterキーを押してください。
 - **HomebrewまたはXcode Command Line Toolsが見つからない場合：** スクリプトは停止し、実行すべき1つのインストールコマンドを表示します。それを実行し、同じスクリプトを再実行してください。
 
@@ -184,7 +186,17 @@ bash setup-local-e2e.sh --request-tcc
 bash setup-local-e2e.sh --download-only
 ```
 
-`libvirtualhid`のマシンライセンスは仮想ゲームパッドに必要です。Sunlightが使用するキーボードとマウスの経路では、このライセンスは必要ありません。
+`libvirtualhid`のマシンライセンスは仮想ゲームパッドに必要です。Sunlightが使用するキーボードとマウスの経路では、このライセンスは必要ありません。ただし、ブローカーデーモンが実行中でなければなりません。ブローカーが停止すると、映像は正常でも入力は完全に無効になります。これはライセンスの問題ではありません。
+
+## トラブルシューティング：映像は映るが入力が効かない
+
+映像が映っても入力が効かない場合は、`VirtualHIDBroker` デーモンが停止しているか、Sunshineにアクセシビリティが許可されていないか、Sunshine設定でキーボード／マウス入力が無効になっています。Mac Studioでの修復コマンドはインストーラ自身だけです。
+
+```bash
+sudo bash install-sunshine.sh
+```
+
+インストーラがブローカーをインストールまたは再起動し、両方のSunshine設定ツリーに `keyboard = enabled` と `mouse = enabled` を書き込み、Sunshineを再起動して、キャプチャと入力を検証します。ブローカーが実行中でSunshineに入力初期化の失敗が無い場合にのみ `Sunshine input is ready.` を表示します。`--check` コマンド、`launchctl` コマンド、Web UIのInputトグルは不要で、インストーラがすべてを所有します。人間が行うことは、スクリプトが求める2つのmacOS許可とPIN承認だけです。
 
 ## 手動ビルドとテスト
 

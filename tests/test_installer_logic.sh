@@ -16,6 +16,15 @@ test "${COUNT}" -eq 1
 MODE="$(stat -f '%Lp' "${TMP_DIR}/conf/sunshine.conf")"
 test "${MODE}" = "600"
 grep -q '^origin_web_ui_allowed = lan$' "${TMP_DIR}/conf/sunshine.conf"
+grep -q '^keyboard = enabled$' "${TMP_DIR}/conf/sunshine.conf"
+grep -q '^mouse = enabled$' "${TMP_DIR}/conf/sunshine.conf"
+grep -q '^controller = enabled$' "${TMP_DIR}/conf/sunshine.conf"
+KEYBOARD_COUNT="$(grep -c '^keyboard = enabled$' "${TMP_DIR}/conf/sunshine.conf")"
+test "${KEYBOARD_COUNT}" -eq 1
+MOUSE_COUNT="$(grep -c '^mouse = enabled$' "${TMP_DIR}/conf/sunshine.conf")"
+test "${MOUSE_COUNT}" -eq 1
+CONTROLLER_COUNT="$(grep -c '^controller = enabled$' "${TMP_DIR}/conf/sunshine.conf")"
+test "${CONTROLLER_COUNT}" -eq 1
 
 echo "==> C-03a: LaunchAgent plists"
 bash install-sunshine.sh --write-plists-only "${TMP_DIR}/plists"
@@ -52,5 +61,46 @@ cat > "${TMP_DIR}/healthy-sunshine.log" <<'LOG'
 [2026-12-12 10:11:49.742]: Info: Starting main loop
 LOG
 bash install-sunshine.sh --check-sunshine-log "${TMP_DIR}/healthy-sunshine.log"
+
+echo "==> C-06: Sunshine startup input-failure detection"
+cat > "${TMP_DIR}/accessibility-failed.log" <<'LOG'
+[2026-12-12 10:11:48.288]: Info: Starting main loop
+[2026-12-12 10:12:00.000]: Warning: Failed to create Accessibility client
+LOG
+if bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/accessibility-failed.log"; then
+  echo "accessibility failure must not pass"
+  exit 1
+fi
+cat > "${TMP_DIR}/virtualhid-failed.log" <<'LOG'
+[2026-12-12 10:11:48.288]: Info: Starting main loop
+[2026-12-12 10:11:48.299]: Warning: No gamepad input is available
+LOG
+if bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/virtualhid-failed.log"; then
+  echo "virtual HID failure must not pass the input gate"
+  exit 1
+fi
+bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/healthy-sunshine.log"
+
+echo "==> C-07: config writer repairs disabled input"
+mkdir -p "${TMP_DIR}/disabled-conf"
+cat > "${TMP_DIR}/disabled-conf/sunshine.conf" <<'CONF'
+sunshine_name = alice
+origin_web_ui_allowed = lan
+keyboard = disabled
+mouse = disabled
+controller = disabled
+CONF
+bash install-sunshine.sh --write-conf-only "${TMP_DIR}/disabled-conf" alice
+grep -q '^keyboard = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf"
+grep -q '^mouse = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf"
+grep -q '^controller = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf"
+if grep -q '^keyboard = disabled$' "${TMP_DIR}/disabled-conf/sunshine.conf"; then
+  echo "disabled keyboard must be repaired"
+  exit 1
+fi
+bash install-sunshine.sh --write-conf-only "${TMP_DIR}/disabled-conf" alice
+test "$(grep -c '^keyboard = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf")" -eq 1
+test "$(grep -c '^mouse = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf")" -eq 1
+test "$(grep -c '^controller = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf")" -eq 1
 
 echo "ALL INSTALLER LOGIC TESTS PASSED"
