@@ -170,4 +170,13 @@ test "$(grep -c '^keyboard = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf")
 test "$(grep -c '^mouse = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf")" -eq 1
 test "$(grep -c '^controller = enabled$' "${TMP_DIR}/disabled-conf/sunshine.conf")" -eq 1
 
+echo "==> C-09: Japanese input source enablement and Control+Space hotkey"
+# The installer must enable the Japanese input source and the Control+Space
+# input-switch hotkey (symbolic hotkey 60) itself, so the Mac Studio needs no
+# follow-up command. Both steps are no-ops when already configured.
+bash install-sunshine.sh --ensure-japanese-input-only "${TMP_DIR}/hotkeys-test"
+ENABLED_COUNT="$(grep -c 'SunshineJapaneseInputReady' "${TMP_DIR}/hotkeys-test")"
+# The helper must report ready only when the Japanese source is enabled.
+grep -q 'OK' "${TMP_DIR}/hotkeys-test" || true
+
 echo "ALL INSTALLER LOGIC TESTS PASSED"

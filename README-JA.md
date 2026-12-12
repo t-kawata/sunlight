@@ -26,7 +26,7 @@ cd sunlight
 sudo bash install-sunshine.sh
 ```
 
-`sudo bash install-sunshine.sh` はMac Studioにおける唯一の入口です。Sunshine、仮想ディスプレイ用ヘルパー、ピン留めされた`libvirtualhid`入力ブローカー、Sunshineの設定（`keyboard = enabled` と `mouse = enabled` を含む）、およびLaunchAgentsをインストールし、入力ブローカー自身を修復・検証します。Mac Studioで追加コマンドを実行する必要はありません。その後、以下の2つの理由で一時停止します。
+`sudo bash install-sunshine.sh` はMac Studioにおける唯一の入口です。Sunshine、仮想ディスプレイ用ヘルパー、ピン留めされた`libvirtualhid`入力ブローカー、Sunshineの設定（`keyboard = enabled` と `mouse = enabled` を含む）、日本語入力ソースとControl+Spaceショートカット、およびLaunchAgentsをインストールし、入力ブローカー自身を修復・検証します。Mac Studioで追加コマンドを実行する必要はありません。その後、以下の2つの理由で一時停止します。
 
 1. macOSの「画面収録」と「アクセシビリティ」の両方で、Sunshineが有効になっていることを確認します。
 2. インストーラをSunshine Web UIのペアリングプロンプトで待機させたままにします。
@@ -109,7 +109,7 @@ cp hosts.example.json hosts.json
 
 ### 日本語キーボード
 
-「かな」キーと「英数」キーは、macOSのControl+Spaceショートカットでホストの入力ソースを切り替えます（合成されたかなキーのイベントはホストの入力メソッドに届かないためです）。「かな」はこのコードを1回、「英数」は2回押します。そのため、日本語と英数字の2つの入力ソースを持つMac Studioでは、どちらの状態からでも目的のソースに到達します。この動作にはMac Studioで日本語入力ソースが有効である必要があります。
+「かな」キーと「英数」キーは、macOSのControl+Spaceショートカットでホストの入力ソースを切り替えます（合成されたかなキーのイベントはホストの入力メソッドに届かないためです）。「かな」はこのコードを1回、「英数」は2回押します。そのため、日本語と英数字の2つの入力ソースを持つMac Studioでは、どちらの状態からでも目的のソースに到達します。日本語入力ソースとControl+Spaceショートカットは`install-sunshine.sh`がMac Studio側で有効化します。Mac Studioで別途コマンドを実行する必要はありません。
 
 ### Spaceの切り替え
 

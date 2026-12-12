@@ -160,6 +160,9 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "--check-sunshine-log",
         "--check-sunshine-input-log",
         "--wait-capture-ready-only",
+        "ensure_japanese_input",
+        "com.apple.symbolichotkeys",
+        "Kotoeri.RomajiTyping",
     ] {
         assert!(
             script.contains(required),

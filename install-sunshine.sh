@@ -188,6 +188,29 @@ build_vdisplay_binary() {
     "${VDISPLAY_SOURCE}" -o "${output_binary}"
 }
 
+# Sunlight forwards the JIS kana/eisu keys to the host as the macOS
+# Control+Space input-source switch chord, because a synthetic
+# kVK_JIS_Kana event never switches the host input source. For that chord
+# to work the host needs a Japanese input source enabled and symbolic
+# hotkey 60 (select front input source) bound to Control+Space.
+# The Mac Studio setup stays single-entry-point, so this installer enables
+# both itself instead of asking for a follow-up command.
+ensure_japanese_input() {
+  local target_user="$1"
+  if sudo -u "${target_user}" defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q 'Kotoeri'; then
+    echo "Japanese input source is already enabled."
+  else
+    echo "==> Enabling the Japanese input source"
+    sudo -u "${target_user}" defaults write com.apple.HIToolbox AppleEnabledInputSources -array-add \
+      '{ "Bundle ID" = "com.apple.inputmethod.Kotoeri.RomajiTyping"; "Input Mode" = "com.apple.inputmethod.Japanese"; InputSourceKind = "Input Mode"; }'
+    sudo -u "${target_user}" defaults write com.apple.HIToolbox AppleEnabledInputSources -array-add \
+      '{ "Bundle ID" = "com.apple.inputmethod.Kotoeri.RomajiTyping"; InputSourceKind = "Keyboard Input Method"; }'
+  fi
+  echo "==> Enabling Control+Space input-source switching (hotkey 60)"
+  sudo -u "${target_user}" defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add 60 \
+    '{enabled = 1; value = {parameters = (32, 49, 262144); type = standard;};}'
+}
+
 write_sunshine_conf() {
   local conf_dir="$1"
   local target_name="$2"
@@ -269,6 +292,17 @@ case "${1:-}" in
     wait_for_sunshine_capture_ready "${2:?missing Sunshine log path}" "${3:-0}"
     exit $?
     ;;
+  --ensure-japanese-input-only)
+    # Test hook: run the same enablement the installer performs, and record
+    # whether the Japanese source ends up enabled for the calling user.
+    ensure_japanese_input "$(whoami)"
+    if defaults read com.apple.HIToolbox AppleEnabledInputSources 2>/dev/null | grep -q 'Kotoeri'; then
+      echo "SunshineJapaneseInputReady OK" > "${2:?missing output path}"
+    else
+      echo "SunshineJapaneseInputReady MISSING" > "${2:?missing output path}"
+    fi
+    exit 0
+    ;;
 esac
 
 if [[ "${EUID}" -ne 0 ]]; then
@@ -310,6 +344,7 @@ chmod 755 "${VDISPLAY_BIN}"
 echo "==> [3/6] Writing Sunshine configuration"
 write_sunshine_conf "${USER_CONF_DIR}" "${TARGET_USER}" "${TARGET_USER}:staff"
 write_sunshine_conf "${ROOT_CONF_DIR}" "${TARGET_USER}" "root:wheel"
+ensure_japanese_input "${TARGET_USER}"
 
 echo "==> [4/6] Installing LaunchAgents"
 write_plists "/Library/LaunchAgents"
