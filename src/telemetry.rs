@@ -10,10 +10,26 @@ pub static RECONNECT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 pub static ACTIVE_WORKERS: AtomicU64 = AtomicU64::new(0);
 
 /// Initializes the process logger once. A second call is a no-op.
+///
+/// Without `verbose`, per-event diagnostics (keyboard events, decoder
+/// callbacks) stay silent at the default info level. With `verbose` they are
+/// shown at debug level. An explicit `RUST_LOG` filter always wins over both.
+pub fn init_with_verbose(verbose: bool) {
+    let default_level = if verbose {
+        LevelFilter::Debug
+    } else {
+        LevelFilter::Info
+    };
+    let _ = env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or(default_level.as_str()),
+    )
+    .filter_level(default_level)
+    .try_init();
+}
+
+/// Initializes the process logger at the default info level.
 pub fn init() {
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-        .filter_level(LevelFilter::Info)
-        .try_init();
+    init_with_verbose(false);
 }
 
 /// Emits a periodic snapshot without exposing credentials or certificate material.

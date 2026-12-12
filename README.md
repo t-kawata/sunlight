@@ -211,6 +211,10 @@ leave corruption for longer:
 ~/.local/bin/sunlight --idr-refresh-ms 1500
 ```
 
+`--verbose` enables per-event debug logs (every keyboard event and decoder
+callback). Without it those diagnostics stay silent; routine warnings still
+appear.
+
 Practical ranges at 1920×1080:
 
 | Use | Settings | Experience |

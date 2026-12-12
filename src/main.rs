@@ -64,6 +64,7 @@ fn run() -> Result<(), String> {
             name,
             identity,
             stream_settings,
+            cli.verbose,
         );
     }
 
@@ -95,6 +96,7 @@ fn run() -> Result<(), String> {
         cli.fps,
         cli.bitrate_mbps,
         cli.idr_refresh_ms,
+        cli.verbose,
     )?;
     Ok(())
 }
@@ -136,6 +138,7 @@ fn spawn_workers(
     fps: u32,
     bitrate_mbps: u32,
     idr_refresh_ms: u64,
+    verbose: bool,
 ) -> Result<(), String> {
     let executable =
         std::env::current_exe().map_err(|error| format!("failed to locate executable: {error}"))?;
@@ -148,6 +151,7 @@ fn spawn_workers(
             fps,
             bitrate_mbps,
             idr_refresh_ms,
+            verbose,
         );
         command
             .spawn()

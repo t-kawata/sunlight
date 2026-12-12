@@ -560,7 +560,10 @@ impl ApplicationHandler for WorkerApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                log::info!(
+                // Per-event diagnostics are verbose-only: the default log level
+                // is info, so this stays silent unless --verbose (or RUST_LOG)
+                // raises the filter to debug.
+                log::debug!(
                     "keyboard event: {}",
                     describe_key_event(
                         event.physical_key,
@@ -640,8 +643,9 @@ pub fn run_window_worker(
     label: String,
     identity: ClientIdentity,
     stream_settings: StreamSettings,
+    verbose: bool,
 ) -> Result<(), String> {
-    crate::telemetry::init();
+    crate::telemetry::init_with_verbose(verbose);
     let event_loop = EventLoop::new().map_err(|error| format!("EventLoop init: {error}"))?;
     let mut app = WorkerApp::new(runtime, host_ip, label, identity, stream_settings)?;
     event_loop

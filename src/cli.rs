@@ -33,6 +33,10 @@ pub struct Cli {
     #[arg(short = 'i', long = "idr-refresh-ms", default_value_t = 800, value_parser = clap::value_parser!(u64).range(100..=60000))]
     pub idr_refresh_ms: u64,
 
+    /// Show per-event debug logs (keyboard events, decoder callbacks)
+    #[arg(long, default_value_t = false, action = ArgAction::SetTrue)]
+    pub verbose: bool,
+
     /// Internal mode: spawn one native fullscreen Space worker for one host
     #[arg(long, hide = true)]
     pub window_worker: bool,
@@ -79,8 +83,9 @@ pub fn worker_arguments(
     fps: u32,
     bitrate_mbps: u32,
     idr_refresh_ms: u64,
+    verbose: bool,
 ) -> Vec<String> {
-    vec![
+    let mut arguments = vec![
         "--window-worker".to_string(),
         "--ip".to_string(),
         host.ip.clone(),
@@ -92,7 +97,11 @@ pub fn worker_arguments(
         bitrate_mbps.to_string(),
         "--idr-refresh-ms".to_string(),
         idr_refresh_ms.to_string(),
-    ]
+    ];
+    if verbose {
+        arguments.push("--verbose".to_string());
+    }
+    arguments
 }
 
 pub fn build_worker_command(
@@ -102,9 +111,16 @@ pub fn build_worker_command(
     fps: u32,
     bitrate_mbps: u32,
     idr_refresh_ms: u64,
+    verbose: bool,
 ) -> Command {
     let mut command = Command::new(executable);
-    command.args(worker_arguments(host, fps, bitrate_mbps, idr_refresh_ms));
+    command.args(worker_arguments(
+        host,
+        fps,
+        bitrate_mbps,
+        idr_refresh_ms,
+        verbose,
+    ));
     if let Some(config_dir) = config_dir {
         command.arg("--config-dir").arg(config_dir);
     }
@@ -125,7 +141,8 @@ mod tests {
             server_hostname: "studio".to_string(),
             paired: true,
         };
-        let command = build_worker_command(Path::new("/tmp/sunlight"), &host, None, 30, 5, 2500);
+        let command =
+            build_worker_command(Path::new("/tmp/sunlight"), &host, None, 30, 5, 2500, false);
         let arguments: Vec<String> = command
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
@@ -146,6 +163,19 @@ mod tests {
                 "2500"
             ]
         );
+
+        let verbose_command =
+            build_worker_command(Path::new("/tmp/sunlight"), &host, None, 30, 5, 2500, true);
+        let verbose_arguments: Vec<String> = verbose_command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            verbose_arguments
+                .iter()
+                .any(|argument| argument == "--verbose"),
+            "a verbose launcher must forward --verbose to its workers"
+        );
     }
 
     // @verifies C009
@@ -158,6 +188,7 @@ mod tests {
         assert_eq!(cli.fps, 30);
         assert_eq!(cli.bitrate_mbps, 5);
         assert_eq!(cli.idr_refresh_ms, 800);
+        assert!(!cli.verbose);
         assert!(!cli.window_worker);
 
         let worker = Cli::parse_from([
@@ -182,6 +213,9 @@ mod tests {
 
         let short_idr = Cli::parse_from(["sunlight", "-i", "1500"]);
         assert_eq!(short_idr.idr_refresh_ms, 1500);
+
+        let verbose = Cli::parse_from(["sunlight", "--verbose"]);
+        assert!(verbose.verbose);
     }
 
     // @verifies C009
