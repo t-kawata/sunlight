@@ -1,5 +1,6 @@
 use std::num::NonZeroU32;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
@@ -12,10 +13,12 @@ use winit::window::{Window, WindowId};
 
 use crate::identity::ClientIdentity;
 use crate::input::{
-    MODIFIER_EXTENDED, ScrollCoalescer, is_extended_key, keycode_to_win32_vk,
-    modifiers_to_limelight, mouse_button_to_limelight, normalize_cursor_position,
+    KEY_PRESS_ACTION, KEY_RELEASE_ACTION, MODIFIER_EXTENDED, ScrollCoalescer,
+    browser_navigation_key_events, is_extended_key, modifiers_to_limelight,
+    mouse_button_to_limelight, normalize_cursor_position, resolve_physical_key_to_win32_vk,
+    swipe_direction_to_browser_navigation,
 };
-use crate::macos_window::enter_native_macos_fullscreen;
+use crate::macos_window::{SwipeHandler, enter_native_macos_fullscreen, install_swipe_interceptor};
 use crate::render::VideoRenderer;
 use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
 use crate::transport::{LimelightTransport, StreamParams, StreamTransport};
@@ -219,6 +222,7 @@ struct WorkerApp {
     params_tx: UnboundedSender<Result<StreamParams, String>>,
     params_rx: UnboundedReceiver<Result<StreamParams, String>>,
     fetch_pending: bool,
+    pending_swipes: Arc<Mutex<Vec<f64>>>,
 }
 
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -249,6 +253,7 @@ impl WorkerApp {
             params_tx,
             params_rx,
             fetch_pending: false,
+            pending_swipes: Arc::new(Mutex::new(Vec::new())),
         })
     }
 
@@ -331,6 +336,22 @@ impl WorkerApp {
     }
 }
 
+/// Queues AppKit swipe deltas for the event loop to turn into keys.
+///
+/// The interceptor callback runs during event dispatch and must not touch
+/// the transport directly, so deltas are queued until `about_to_wait`.
+struct SwipeQueueHandler {
+    pending: Arc<Mutex<Vec<f64>>>,
+}
+
+impl SwipeHandler for SwipeQueueHandler {
+    fn on_horizontal_swipe(&self, delta_x: f64) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.push(delta_x);
+        }
+    }
+}
+
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
 impl ApplicationHandler for WorkerApp {
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -347,6 +368,12 @@ impl ApplicationHandler for WorkerApp {
         let window = Rc::new(window);
         if !enter_native_macos_fullscreen(&window) {
             log::warn!("native fullscreen request failed");
+        }
+        let swipe_handler = SwipeQueueHandler {
+            pending: Arc::clone(&self.pending_swipes),
+        };
+        if !install_swipe_interceptor(&window, &swipe_handler) {
+            log::warn!("swipe interceptor installation failed");
         }
         let Ok(context) = softbuffer::Context::new(window.clone()) else {
             event_loop.exit();
@@ -413,15 +440,15 @@ impl ApplicationHandler for WorkerApp {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if let PhysicalKey::Code(code) = event.physical_key
-                    && let Some(virtual_key) = keycode_to_win32_vk(code)
-                {
+                if let Some(virtual_key) = resolve_physical_key_to_win32_vk(event.physical_key) {
                     let action = match event.state {
-                        ElementState::Pressed => 0x03,
-                        ElementState::Released => 0x04,
+                        ElementState::Pressed => KEY_PRESS_ACTION,
+                        ElementState::Released => KEY_RELEASE_ACTION,
                     };
                     let mut modifiers = modifiers_to_limelight(self.modifiers);
-                    if is_extended_key(code) {
+                    if let PhysicalKey::Code(code) = event.physical_key
+                        && is_extended_key(code)
+                    {
                         modifiers |= MODIFIER_EXTENDED;
                     }
                     self.controller
@@ -439,6 +466,23 @@ impl ApplicationHandler for WorkerApp {
         let now = Instant::now();
         if let Some((x, y)) = self.scroll.poll_flush(now) {
             self.controller.transport.send_scroll(x, y);
+        }
+
+        let swipes: Vec<f64> = self
+            .pending_swipes
+            .lock()
+            .map(|mut pending| std::mem::take(&mut *pending))
+            .unwrap_or_default();
+        for delta_x in swipes {
+            if let Some(direction) = swipe_direction_to_browser_navigation(delta_x) {
+                for key_event in browser_navigation_key_events(direction) {
+                    self.controller.transport.send_key(
+                        key_event.vk,
+                        key_event.action,
+                        key_event.modifiers,
+                    );
+                }
+            }
         }
 
         self.request_params(now);

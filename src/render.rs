@@ -137,11 +137,7 @@ pub fn yuv420_to_xrgb8888(frame: Yuv420Frame<'_>, output: &mut [u32]) {
 }
 
 /// Limited-range YUV420p to 0x00RRGGBB using the requested color matrix.
-pub fn yuv420_to_xrgb8888_as(
-    frame: Yuv420Frame<'_>,
-    output: &mut [u32],
-    color_space: ColorSpace,
-) {
+pub fn yuv420_to_xrgb8888_as(frame: Yuv420Frame<'_>, output: &mut [u32], color_space: ColorSpace) {
     let Yuv420Frame {
         y: y_plane,
         u: u_plane,
@@ -173,8 +169,8 @@ pub fn yuv420_to_xrgb8888_as(
                 ColorSpace::Bt709 => (459, -55, -187, 499),
             };
             let r = ((298 * c + r_coeff * v_value + 128) >> 8).clamp(0, 255) as u32;
-            let g = ((298 * c + g_u_coeff * u_value + g_v_coeff * v_value + 128) >> 8)
-                .clamp(0, 255) as u32;
+            let g = ((298 * c + g_u_coeff * u_value + g_v_coeff * v_value + 128) >> 8).clamp(0, 255)
+                as u32;
             let b = ((298 * c + b_coeff * u_value + 128) >> 8).clamp(0, 255) as u32;
             output[output_row + column] = (r << 16) | (g << 8) | b;
         }
@@ -248,7 +244,10 @@ mod tests {
     #[test]
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn c015_stream_color_matrix_is_bt709_and_matches_the_negotiated_stream() {
-        assert_eq!(crate::transport::COLOR_SPACE, crate::transport::COLORSPACE_REC_709 as i32);
+        assert_eq!(
+            crate::transport::COLOR_SPACE,
+            crate::transport::COLORSPACE_REC_709 as i32
+        );
         assert_eq!(stream_color_space_for(0), ColorSpace::Bt601);
         assert_eq!(stream_color_space_for(1), ColorSpace::Bt709);
         assert_eq!(stream_color_space_for(2), ColorSpace::Bt709);
