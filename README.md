@@ -33,7 +33,8 @@ The installer installs Sunshine, the virtual display helper, the pinned
 `libvirtualhid` input broker, Sunshine configuration, and the LaunchAgents. It
 then pauses for two things:
 
-1. Grant Screen Recording and Accessibility when macOS asks.
+1. Confirm sunshine is enabled in both macOS Screen Recording and
+   Accessibility lists in System Settings.
 2. Leave the installer waiting at the Sunshine Web UI pairing prompt.
 
 Leave this terminal open. The installer is waiting for the TCC and pairing
@@ -68,6 +69,14 @@ Open https://<Mac-Studio-IP>:47990 and enter PIN <pin>
 
 Open that URL, create or sign in to the Sunshine Web UI, enter the PIN, and
 approve the pairing.
+
+Wait for the server installer to print `Sunshine capture is ready.` before
+continuing. If the Web UI banner says `No screen capture permission` or
+`Unable to find display or encoder`, do not pair yet. Confirm
+`/opt/homebrew/bin/sunshine` is enabled in BOTH System Settings lists:
+**Privacy & Security > Screen Recording** and **Privacy & Security >
+Accessibility**. If it is missing from a list, click `+` and add Sunshine
+from `/opt/homebrew/bin/sunshine`.
 
 ### 3. Finish the server installation
 
@@ -187,8 +196,12 @@ The scripts handle everything else. Follow these prompts only when they appear:
 
 - **macOS administrator password:** used by the server installer and by the
   `libvirtualhid` broker installation. It is not a Sunshine service password.
-- **Screen Recording and Accessibility dialogs:** approve them. If macOS says a
-  restart is required, restart the terminal and run the same command again.
+- **Screen Recording and Accessibility dialogs:** approve them. The installer
+  restarts Sunshine and verifies capture. A banner that still says
+  `No screen capture permission` means `/opt/homebrew/bin/sunshine` is not
+  enabled in both System Settings lists, or it was added after Sunshine's
+  first launch and has not been restarted yet. If macOS says a restart is
+  required, restart the terminal and run the same command again.
 - **Sunshine Web UI pairing:** enter the PIN printed by the client, approve it,
   then press Enter in the server installer.
 - **Homebrew or Xcode Command Line Tools missing:** the scripts stop and print

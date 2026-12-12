@@ -136,6 +136,41 @@ fn c018_local_e2e_setup_is_separate_and_requires_explicit_virtualhid_sudo() {
 // @verifies C018
 #[test]
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
+    let script = fs::read_to_string("install-sunshine.sh").expect("server installer script");
+    for required in [
+        "check_sunshine_log",
+        "No screen capture permission",
+        "Unable to find display or encoder",
+        "wait_for_sunshine_capture_ready",
+        "Sunshine capture is ready.",
+        "--check-sunshine-log",
+    ] {
+        assert!(
+            script.contains(required),
+            "server installer is missing capture verification: {required}"
+        );
+    }
+
+    let ordering = [
+        "Press Enter after granting both permissions",
+        "launchctl kickstart -k \"gui/${TARGET_UID}/com.lizardbyte.sunshine\"",
+        "wait_for_sunshine_capture_ready",
+        "Press Enter after pairing completes",
+    ];
+    let mut cursor = 0;
+    for needle in ordering {
+        let found = script[cursor..]
+            .find(needle)
+            .map(|offset| cursor + offset)
+            .unwrap_or_else(|| panic!("server installer is missing in order: {needle}"));
+        cursor = found + needle.len();
+    }
+}
+
+// @verifies C018
+#[test]
+// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
 fn c018_readme_documents_the_three_setup_paths() {
     let readme = fs::read_to_string("README.md").expect("README");
     for required in [
@@ -150,6 +185,9 @@ fn c018_readme_documents_the_three_setup_paths() {
         "v2026.1209.17.19",
         "SHA-256",
         "--request-tcc",
+        "Sunshine capture is ready.",
+        "No screen capture permission",
+        "/opt/homebrew/bin/sunshine",
     ] {
         assert!(readme.contains(required), "README is missing: {required}");
     }

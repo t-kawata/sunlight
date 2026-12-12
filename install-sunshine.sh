@@ -9,6 +9,9 @@ VDISPLAY_BIN="/usr/local/bin/macstudio-vdisplay"
 SUNSHINE_BIN="/opt/homebrew/bin/sunshine"
 INPUT_BROKER_APP="/Applications/VirtualHIDBroker.app"
 INPUT_BROKER_PLIST="/Library/LaunchDaemons/dev.lizardbyte.app.libvirtualhid.plist"
+SUNSHINE_LOG="/tmp/sunshine.out.log"
+SUNSHINE_CAPTURE_CHECK_TIMEOUT_SECONDS=30
+SUNSHINE_CAPTURE_CHECK_INTERVAL_SECONDS=1
 
 check_input_broker() {
   [[ -d "${INPUT_BROKER_APP}" && -f "${INPUT_BROKER_PLIST}" ]] || return 1
@@ -63,6 +66,38 @@ try:
 except Exception:
     sys.exit(1)
 PY
+}
+
+check_sunshine_log() {
+  local log_file="$1"
+  [[ -f "${log_file}" ]] || return 1
+  ! grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder' "${log_file}"
+}
+
+wait_for_sunshine_capture_ready() {
+  # launchd appends to the Sunshine log, so judge only output produced after
+  # this restart; earlier attempts can contain permanent failure lines.
+  local start_offset=0
+  local sunshine_log_size
+  if [[ -f "${SUNSHINE_LOG}" ]]; then
+    sunshine_log_size="$(wc -c < "${SUNSHINE_LOG}" | tr -d ' ')"
+    start_offset="${sunshine_log_size}"
+  fi
+
+  local attempt recent_log
+  for attempt in $(seq 1 "${SUNSHINE_CAPTURE_CHECK_TIMEOUT_SECONDS}"); do
+    if [[ -f "${SUNSHINE_LOG}" ]]; then
+      recent_log="$(tail -c "+$((start_offset + 1))" "${SUNSHINE_LOG}")"
+      if printf '%s' "${recent_log}" | grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder'; then
+        return 1
+      fi
+      if printf '%s' "${recent_log}" | grep -q 'Starting main loop'; then
+        return 0
+      fi
+    fi
+    sleep "${SUNSHINE_CAPTURE_CHECK_INTERVAL_SECONDS}"
+  done
+  return 1
 }
 
 build_vdisplay_binary() {
@@ -134,6 +169,10 @@ case "${1:-}" in
     check_input_broker
     exit $?
     ;;
+  --check-sunshine-log)
+    check_sunshine_log "${2:?missing Sunshine log path}"
+    exit $?
+    ;;
 esac
 
 if [[ "${EUID}" -ne 0 ]]; then
@@ -192,8 +231,27 @@ sleep 1
 launchctl bootstrap "gui/${TARGET_UID}" /Library/LaunchAgents/com.lizardbyte.sunshine.plist
 
 echo "==> [5/6] Grant Screen Recording and Accessibility to sunshine in System Settings."
+echo "    Sunshine records the responsible process from its first launch, so"
+echo "    permissions granted now only take effect after Sunshine restarts."
+echo "    Add sunshine under BOTH Screen Recording and Accessibility, then"
+echo "    press Enter here; the installer restarts Sunshine and verifies capture."
 sudo -u "${TARGET_USER}" open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" || true
 read -r -p "Press Enter after granting both permissions > "
+launchctl kickstart -k "gui/${TARGET_UID}/com.lizardbyte.sunshine"
+if ! wait_for_sunshine_capture_ready; then
+  echo "ERROR: Sunshine still cannot capture the virtual display after the TCC restart." >&2
+  echo "       Recent Sunshine log:" >&2
+  tail -n 30 "${SUNSHINE_LOG}" >&2 || true
+  echo "1. Open System Settings > Privacy & Security > Screen Recording AND Accessibility." >&2
+  echo "2. Confirm /opt/homebrew/bin/sunshine is enabled in BOTH lists." >&2
+  echo "3. If it is missing from a list, add it with the + button; if it is present" >&2
+  echo "   but still failing, toggle it off, on, then press Enter in this terminal." >&2
+  echo "4. If macOS asks for a restart, restart this terminal and rerun:" >&2
+  echo "     sudo bash install-sunshine.sh" >&2
+  echo "   The final pairing sync is skipped until capture works." >&2
+  exit 1
+fi
+echo "Sunshine capture is ready."
 
 echo "==> [6/6] Complete the Sunshine Web UI setup and PIN pairing."
 sudo -u "${TARGET_USER}" open "https://localhost:47990" || true
