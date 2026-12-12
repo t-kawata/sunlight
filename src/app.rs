@@ -293,8 +293,9 @@ impl WorkerApp {
 
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn handle_redraw(&mut self, now: Instant) {
-        if let Some(frame) = self.controller.transport.take_frame() {
-            self.renderer.decode_annex_b(&frame.data);
+        if let Some(frame) = self.controller.transport.take_latest_frame() {
+            self.renderer
+                .decode_annex_b_as(&frame.data, frame.color_space);
             crate::telemetry::DECODED_FRAMES.store(
                 self.renderer.decoded_frames,
                 std::sync::atomic::Ordering::Relaxed,
@@ -546,7 +547,7 @@ mod tests {
             0
         }
         // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-        fn take_frame(&self) -> Option<VideoFramePacket> {
+        fn take_latest_frame(&self) -> Option<VideoFramePacket> {
             None
         }
         // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.

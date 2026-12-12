@@ -37,6 +37,12 @@ impl VideoRenderer {
     }
 
     pub fn decode_annex_b(&mut self, nal_bytes: &[u8]) -> bool {
+        self.decode_annex_b_as(nal_bytes, 0)
+    }
+
+    /// Decodes one access unit and converts it with the matrix the host
+    /// declared for that frame.
+    pub fn decode_annex_b_as(&mut self, nal_bytes: &[u8], color_space_byte: u8) -> bool {
         let Ok(Some(yuv)) = self.decoder.decode(nal_bytes) else {
             return false;
         };
@@ -45,7 +51,7 @@ impl VideoRenderer {
         self.frame_w = width;
         self.frame_h = height;
         self.frame_xrgb.resize(width * height, 0);
-        yuv420_to_xrgb8888(
+        yuv420_to_xrgb8888_as(
             Yuv420Frame {
                 y: yuv.y(),
                 u: yuv.u(),
@@ -57,6 +63,7 @@ impl VideoRenderer {
                 v_stride,
             },
             &mut self.frame_xrgb,
+            stream_color_space_for(color_space_byte),
         );
         self.decoded_frames += 1;
         true
@@ -103,8 +110,38 @@ pub struct Yuv420Frame<'a> {
     pub v_stride: usize,
 }
 
+/// Color matrix declared by the negotiated stream.
+///
+/// Sunshine encodes SDR with BT.709 by default. Only an explicit BT.601
+/// declaration from the host switches the conversion to BT.601; every other
+/// value, including unknown ones, is treated as BT.709 so the picture matches
+/// the host encoder instead of being silently sheared in color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorSpace {
+    Bt601,
+    Bt709,
+}
+
+/// Maps the Limelight `DECODE_UNIT.colorspace` byte to a conversion matrix.
+pub fn stream_color_space_for(color_space_byte: u8) -> ColorSpace {
+    if color_space_byte == 0 {
+        ColorSpace::Bt601
+    } else {
+        ColorSpace::Bt709
+    }
+}
+
 /// BT.601 limited-range YUV420p to 0x00RRGGBB.
 pub fn yuv420_to_xrgb8888(frame: Yuv420Frame<'_>, output: &mut [u32]) {
+    yuv420_to_xrgb8888_as(frame, output, ColorSpace::Bt601);
+}
+
+/// Limited-range YUV420p to 0x00RRGGBB using the requested color matrix.
+pub fn yuv420_to_xrgb8888_as(
+    frame: Yuv420Frame<'_>,
+    output: &mut [u32],
+    color_space: ColorSpace,
+) {
     let Yuv420Frame {
         y: y_plane,
         u: u_plane,
@@ -129,9 +166,16 @@ pub fn yuv420_to_xrgb8888(frame: Yuv420Frame<'_>, output: &mut [u32]) {
             let u_value = i32::from(u_plane[u_row + column / 2]) - 128;
             let v_value = i32::from(v_plane[v_row + column / 2]) - 128;
             let c = (y_value - 16).max(0);
-            let r = ((298 * c + 409 * v_value + 128) >> 8).clamp(0, 255) as u32;
-            let g = ((298 * c - 100 * u_value - 208 * v_value + 128) >> 8).clamp(0, 255) as u32;
-            let b = ((298 * c + 516 * u_value + 128) >> 8).clamp(0, 255) as u32;
+            // BT.709 limited-range coefficients (8-bit fixed point, >>8 rounding).
+            // BT.601 uses 298/409/-100/-208/-516; BT.709 uses 298/459/-55/-187/-499.
+            let (r_coeff, g_u_coeff, g_v_coeff, b_coeff) = match color_space {
+                ColorSpace::Bt601 => (409, -100, -208, 516),
+                ColorSpace::Bt709 => (459, -55, -187, 499),
+            };
+            let r = ((298 * c + r_coeff * v_value + 128) >> 8).clamp(0, 255) as u32;
+            let g = ((298 * c + g_u_coeff * u_value + g_v_coeff * v_value + 128) >> 8)
+                .clamp(0, 255) as u32;
+            let b = ((298 * c + b_coeff * u_value + 128) >> 8).clamp(0, 255) as u32;
             output[output_row + column] = (r << 16) | (g << 8) | b;
         }
     }
@@ -199,6 +243,45 @@ mod tests {
     use super::*;
     use openh264::encoder::Encoder;
     use openh264::formats::{RgbSliceU8, YUVBuffer};
+
+    // @verifies C015
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c015_stream_color_matrix_is_bt709_and_matches_the_negotiated_stream() {
+        assert_eq!(crate::transport::COLOR_SPACE, crate::transport::COLORSPACE_REC_709 as i32);
+        assert_eq!(stream_color_space_for(0), ColorSpace::Bt601);
+        assert_eq!(stream_color_space_for(1), ColorSpace::Bt709);
+        assert_eq!(stream_color_space_for(2), ColorSpace::Bt709);
+        assert_eq!(stream_color_space_for(255), ColorSpace::Bt709);
+    }
+
+    // @verifies C015
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c015_bt709_conversion_uses_rec709_coefficients() {
+        // Pure red encoded in BT.709 limited range must round-trip stronger than
+        // the same luma/chroma decoded with BT.601 coefficients.
+        let mut output = vec![0u32; 4];
+        yuv420_to_xrgb8888_as(
+            Yuv420Frame {
+                y: &[63u8; 4],
+                u: &[90u8; 1],
+                v: &[240u8; 1],
+                width: 2,
+                height: 2,
+                y_stride: 2,
+                u_stride: 1,
+                v_stride: 1,
+            },
+            &mut output,
+            ColorSpace::Bt709,
+        );
+        let pixel = output[0];
+        let red = (pixel >> 16) & 0xFF;
+        let green = (pixel >> 8) & 0xFF;
+        let blue = pixel & 0xFF;
+        assert_eq!((red, green, blue), (255, 0, 0));
+    }
 
     // @verifies C015
     #[test]

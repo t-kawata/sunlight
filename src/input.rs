@@ -168,6 +168,31 @@ pub fn keycode_to_win32_vk(code: KeyCode) -> Option<i16> {
         KeyCode::Backslash => 0xDC,
         KeyCode::BracketRight => 0xDD,
         KeyCode::Quote => 0xDE,
+        // Japanese keyboard keys. Sunshine takes the low byte of the
+        // normalized code and hands it to the virtual HID keyboard, whose
+        // layout decides what each code types; on a Japanese layout these
+        // codes are the kana/eisu/convert keys instead of dead keys.
+        KeyCode::IntlYen => 0xDC,
+        KeyCode::IntlRo => 0xE2,
+        KeyCode::KanaMode | KeyCode::Lang1 => 0x15,
+        KeyCode::Convert => 0x1C,
+        KeyCode::NonConvert => 0x1D,
+        KeyCode::Lang2 => 0xF2,
+        KeyCode::Numpad0 => 0x60,
+        KeyCode::Numpad1 => 0x61,
+        KeyCode::Numpad2 => 0x62,
+        KeyCode::Numpad3 => 0x63,
+        KeyCode::Numpad4 => 0x64,
+        KeyCode::Numpad5 => 0x65,
+        KeyCode::Numpad6 => 0x66,
+        KeyCode::Numpad7 => 0x67,
+        KeyCode::Numpad8 => 0x68,
+        KeyCode::Numpad9 => 0x69,
+        KeyCode::NumpadAdd => 0x6B,
+        KeyCode::NumpadSubtract => 0x6D,
+        KeyCode::NumpadMultiply => 0x6A,
+        KeyCode::NumpadDivide => 0x6F,
+        KeyCode::NumpadDecimal => 0x6E,
         _ => return None,
     };
     // Sunshine masks the legacy 0x8000 normalized prefix back to the low byte.
@@ -179,6 +204,100 @@ pub struct ScrollCoalescer {
     accumulated_x: f64,
     accumulated_y: f64,
     next_flush_at: Option<Instant>,
+}
+
+/// Maps a raw macOS virtual keycode to the normalized Windows VK code.
+///
+/// winit's macOS table deliberately leaves the JIS kana/eisu/ro keycodes
+/// unreported because they are layout-dependent, so dedicated JIS keyboards
+/// arrive as `PhysicalKey::Unidentified(NativeKeyCode::MacOS(..))` instead.
+/// Mapping the raw keycode here keeps those keys working on JIS hardware.
+pub fn macos_keycode_to_win32_vk(macos_key_code: u16) -> Option<i16> {
+    let virtual_key: u16 = match macos_key_code {
+        0x68 => 0x15, // JIS kana
+        0x66 => 0xF2, // JIS eisu
+        0x5E => 0xE2, // JIS ro
+        0x5D => 0xDC, // JIS yen
+        0x0C => 0x51, // Q
+        0x41 => 0x6E, // numpad decimal
+        0x4E => 0x6D, // numpad subtract
+        0x4C => 0x0D, // numpad enter
+        0x3B => 0xA2, // left control
+        _ => return None,
+    };
+    Some((0x8000u16 | virtual_key) as i16)
+}
+
+/// Resolves the `KeyCode` winit could not classify plus the raw macOS
+/// keycode into a normalized Windows VK code.
+pub fn resolve_keycode_to_win32_vk(code: &KeyCode, macos_key_code: Option<u16>) -> Option<i16> {
+    keycode_to_win32_vk(*code).or_else(|| macos_key_code.and_then(macos_keycode_to_win32_vk))
+}
+
+pub const KEY_PRESS_ACTION: i8 = 0x03;
+pub const KEY_RELEASE_ACTION: i8 = 0x04;
+
+/// Direction of a horizontal two-finger swipe after AppKit reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwipeDirection {
+    Back,
+    Forward,
+}
+
+/// One key event of a synthetic browser-navigation chord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrowserNavigationKeyEvent {
+    pub vk: i16,
+    pub action: i8,
+    pub modifiers: i8,
+}
+
+/// Converts a horizontal swipe delta into a browser navigation direction.
+///
+/// AppKit reports swipe deltas with the gesture direction: a negative delta
+/// is the swipe that moves back through browser history.
+pub fn swipe_direction_to_browser_navigation(delta_x: f64) -> Option<SwipeDirection> {
+    if delta_x < 0.0 {
+        Some(SwipeDirection::Back)
+    } else if delta_x > 0.0 {
+        Some(SwipeDirection::Forward)
+    } else {
+        None
+    }
+}
+
+/// Builds the Option+Arrow key-event sequence browsers use for history
+/// navigation in both directions.
+pub fn browser_navigation_key_events(
+    direction: SwipeDirection,
+) -> [BrowserNavigationKeyEvent; 4] {
+    let arrow_vk = match direction {
+        SwipeDirection::Back => (0x8000u16 | 0x25) as i16,
+        SwipeDirection::Forward => (0x8000u16 | 0x27) as i16,
+    };
+    let alt_vk = (0x8000u16 | 0xA4) as i16;
+    [
+        BrowserNavigationKeyEvent {
+            vk: alt_vk,
+            action: KEY_PRESS_ACTION,
+            modifiers: MODIFIER_ALT,
+        },
+        BrowserNavigationKeyEvent {
+            vk: arrow_vk,
+            action: KEY_PRESS_ACTION,
+            modifiers: MODIFIER_ALT,
+        },
+        BrowserNavigationKeyEvent {
+            vk: arrow_vk,
+            action: KEY_RELEASE_ACTION,
+            modifiers: MODIFIER_ALT,
+        },
+        BrowserNavigationKeyEvent {
+            vk: alt_vk,
+            action: KEY_RELEASE_ACTION,
+            modifiers: 0,
+        },
+    ]
 }
 
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -289,6 +408,64 @@ mod tests {
                 now
             ),
             Some((0, 120))
+        );
+    }
+
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c013_japanese_keyboard_keys_map_to_their_windows_vk_codes() {
+        let normalized = |vk: u16| Some((0x8000u16 | vk) as i16);
+        assert_eq!(keycode_to_win32_vk(KeyCode::IntlYen), normalized(0xDC));
+        assert_eq!(keycode_to_win32_vk(KeyCode::IntlRo), normalized(0xE2));
+        assert_eq!(keycode_to_win32_vk(KeyCode::KanaMode), normalized(0x15));
+        assert_eq!(keycode_to_win32_vk(KeyCode::Convert), normalized(0x1C));
+        assert_eq!(keycode_to_win32_vk(KeyCode::NonConvert), normalized(0x1D));
+        assert_eq!(keycode_to_win32_vk(KeyCode::Lang1), normalized(0x15));
+        assert_eq!(keycode_to_win32_vk(KeyCode::Lang2), normalized(0xF2));
+    }
+
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c013_macos_jis_scancodes_map_to_kana_eisu_and_ro() {
+        let normalized = |vk: u16| Some((0x8000u16 | vk) as i16);
+        assert_eq!(macos_keycode_to_win32_vk(0x68), normalized(0x15));
+        assert_eq!(macos_keycode_to_win32_vk(0x66), normalized(0xF2));
+        assert_eq!(macos_keycode_to_win32_vk(0x5E), normalized(0xE2));
+        assert_eq!(macos_keycode_to_win32_vk(0x5D), normalized(0xDC));
+        assert_eq!(macos_keycode_to_win32_vk(0x0C), normalized(0x51));
+        assert_eq!(macos_keycode_to_win32_vk(0x41), normalized(0x6E));
+        assert_eq!(macos_keycode_to_win32_vk(0x4E), normalized(0x6D));
+        assert_eq!(macos_keycode_to_win32_vk(0x4C), normalized(0x0D));
+        assert_eq!(macos_keycode_to_win32_vk(0x3B), normalized(0xA2));
+        assert_eq!(macos_keycode_to_win32_vk(0xFFFF), None);
+    }
+
+    // @verifies C013
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c013_two_finger_horizontal_swipe_maps_to_the_browser_back_and_forward() {
+        assert_eq!(
+            swipe_direction_to_browser_navigation(-1.0),
+            Some(SwipeDirection::Back)
+        );
+        assert_eq!(
+            swipe_direction_to_browser_navigation(1.0),
+            Some(SwipeDirection::Forward)
+        );
+        assert_eq!(swipe_direction_to_browser_navigation(0.0), None);
+        assert_eq!(browser_navigation_key_events(SwipeDirection::Back).len(), 4);
+        assert_eq!(browser_navigation_key_events(SwipeDirection::Back)[0].vk, (0x8000u16 | 0xA4) as i16);
+        assert_eq!(browser_navigation_key_events(SwipeDirection::Back)[1].vk, (0x8000u16 | 0x25) as i16);
+        assert_eq!(browser_navigation_key_events(SwipeDirection::Back)[0].modifiers, MODIFIER_ALT);
+        assert_eq!(browser_navigation_key_events(SwipeDirection::Forward)[1].vk, (0x8000u16 | 0x27) as i16);
+        assert_eq!(
+            browser_navigation_key_events(SwipeDirection::Back)[3].action,
+            KEY_RELEASE_ACTION
         );
     }
 

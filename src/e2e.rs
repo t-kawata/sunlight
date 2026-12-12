@@ -82,8 +82,8 @@ fn wait_for_decoded_frames(
 ) -> Result<(), String> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if let Some(frame) = controller.transport.take_frame() {
-            renderer.decode_annex_b(&frame.data);
+        if let Some(frame) = controller.transport.take_latest_frame() {
+            renderer.decode_annex_b_as(&frame.data, frame.color_space);
             if renderer.decoded_frames >= minimum_frames {
                 return Ok(());
             }
