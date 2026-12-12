@@ -30,7 +30,7 @@ pub struct Cli {
     pub bitrate_mbps: u32,
 
     /// Periodic keyframe (IDR) refresh interval in milliseconds (100-60000)
-    #[arg(short = 'i', long = "idr-refresh-ms", default_value_t = 2500, value_parser = clap::value_parser!(u64).range(100..=60000))]
+    #[arg(short = 'i', long = "idr-refresh-ms", default_value_t = 800, value_parser = clap::value_parser!(u64).range(100..=60000))]
     pub idr_refresh_ms: u64,
 
     /// Internal mode: spawn one native fullscreen Space worker for one host
@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(cli.scan_ms, 500);
         assert_eq!(cli.fps, 30);
         assert_eq!(cli.bitrate_mbps, 5);
-        assert_eq!(cli.idr_refresh_ms, 2500);
+        assert_eq!(cli.idr_refresh_ms, 800);
         assert!(!cli.window_worker);
 
         let worker = Cli::parse_from([

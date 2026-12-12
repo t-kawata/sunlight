@@ -80,6 +80,21 @@ fn c019_readmes_document_doubled_kana_eisu_fallback() {
 }
 
 #[test]
+fn c020_readmes_document_idr_refresh_default_of_800ms() {
+    let readme = fs::read_to_string("README.md").expect("README");
+    assert!(
+        readme.contains("default 800"),
+        "README must document the 800 ms IDR refresh default"
+    );
+
+    let readme_ja = fs::read_to_string("README-JA.md").expect("README-JA");
+    assert!(
+        readme_ja.contains("初期値800"),
+        "README-JA must document the 800 ms IDR refresh default"
+    );
+}
+
+#[test]
 fn c003_readmes_document_headless_jis_keyboard_forcing() {
     let readme = fs::read_to_string("README.md").expect("README");
     assert!(

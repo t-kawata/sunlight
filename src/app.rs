@@ -47,7 +47,16 @@ pub const IDR_REQUEST_MIN_INTERVAL: Duration = Duration::from_secs(1);
 /// quality it had when the last keyframe was encoded: VNC-style refinement
 /// never happens. A periodic IDR gives the rate controller a full frame to
 /// repaint, which is what makes a static desktop sharpen again.
-pub const IDR_REFRESH_INTERVAL: Duration = Duration::from_millis(2500);
+pub const IDR_REFRESH_INTERVAL: Duration = Duration::from_millis(800);
+
+/// Title shown on the stream window.
+///
+/// The label is exactly the host name printed at launch, so the window name
+/// identifies the host without an address suffix. The host address stays
+/// available in the on-screen OSD, which shows both label and address.
+pub fn window_title(label: &str, _host_ip: &str) -> String {
+    label.to_string()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamSettings {
@@ -464,7 +473,7 @@ impl ApplicationHandler for WorkerApp {
             return;
         }
         let attributes =
-            Window::default_attributes().with_title(format!("{} ({})", self.label, self.host_ip));
+            Window::default_attributes().with_title(window_title(&self.label, &self.host_ip));
         let Ok(window) = event_loop.create_window(attributes) else {
             event_loop.exit();
             return;
@@ -899,10 +908,22 @@ mod tests {
     // @verifies C014
     #[test]
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c014_window_title_is_the_host_label_only() {
+        assert_eq!(
+            window_title("sh02", "192.168.0.14"),
+            "sh02",
+            "the stream window must carry only the host label, so the shown \
+             name matches the name printed at launch"
+        );
+    }
+
+    // @verifies C014
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn c014_stream_settings_carry_the_idr_refresh_interval() {
         let settings = StreamSettings::new(30, 5, 1500);
         assert_eq!(settings.idr_refresh_ms, 1500);
-        assert_eq!(StreamSettings::default().idr_refresh_ms, 2500);
+        assert_eq!(StreamSettings::default().idr_refresh_ms, 800);
     }
 
     // @verifies C014
@@ -915,7 +936,7 @@ mod tests {
             requests.on_streaming_tick(now),
             "the first streamed frame may request a refresh"
         );
-        assert!(!requests.on_streaming_tick(now + Duration::from_secs(1)));
+        assert!(!requests.on_streaming_tick(now + Duration::from_millis(700)));
         assert!(requests.on_streaming_tick(now + IDR_REFRESH_INTERVAL));
         assert!(!requests.on_streaming_tick(now + IDR_REFRESH_INTERVAL + Duration::from_millis(1)));
     }

@@ -202,7 +202,7 @@ The defaults are 30 fps and 5 Mbps. Change them on the MacBook Pro with
 host.
 
 `-i` / `--idr-refresh-ms` controls how often the client asks the host for a
-fresh keyframe (100-60000 ms, default 2500). Shorter values repair a corrupted
+fresh keyframe (100-60000 ms, default 800). Shorter values repair a corrupted
 picture sooner at the cost of more traffic; longer values save bandwidth but
 leave corruption for longer:
 
