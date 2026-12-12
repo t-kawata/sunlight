@@ -16,6 +16,19 @@ test -x "${TMP_DIR}/select-input"
   exit 1
 } || true
 
+echo "==> C-01c: build keyboard-type dylib"
+bash install-sunshine.sh --build-kbdtype-only "${TMP_DIR}/sunlight-kbdtype.dylib"
+test -f "${TMP_DIR}/sunlight-kbdtype.dylib"
+file "${TMP_DIR}/sunlight-kbdtype.dylib" | grep -q 'dynamically linked shared library'
+# The installer's log gate and the dylib's ready line must not drift apart.
+strings "${TMP_DIR}/sunlight-kbdtype.dylib" |
+  grep -q 'tap ready uid=%u keyboard type forced to JIS (42)'
+
+echo "==> C-01d: keyboard-type rewrite contract"
+clang -O0 -framework ApplicationServices \
+  -o "${TMP_DIR}/kbdtype_rewrite_test" tests/kbdtype_rewrite_test.m
+"${TMP_DIR}/kbdtype_rewrite_test"
+
 echo "==> C-02: idempotent config writer"
 bash install-sunshine.sh --write-conf-only "${TMP_DIR}/conf" alice
 bash install-sunshine.sh --write-conf-only "${TMP_DIR}/conf" alice
@@ -40,6 +53,10 @@ bash install-sunshine.sh --lint-plists "${TMP_DIR}/plists"
 grep -q 'apple.com/DTDs/PropertyList-1.0.dtd' "${TMP_DIR}/plists/com.macstudio.vdisplay.plist"
 grep -q '<key>KeepAlive</key>' "${TMP_DIR}/plists/com.macstudio.vdisplay.plist"
 grep -q '<string>LoginWindow</string>' "${TMP_DIR}/plists/com.macstudio.vdisplay.plist"
+
+echo "==> C-03b: Sunshine loads the keyboard-type dylib"
+grep -q '<key>DYLD_INSERT_LIBRARIES</key>' "${TMP_DIR}/plists/com.lizardbyte.sunshine.plist"
+grep -q '<string>/usr/local/lib/sunlight-kbdtype.dylib</string>' "${TMP_DIR}/plists/com.lizardbyte.sunshine.plist"
 
 echo "==> C-04: pairing completion gate"
 cat > "${TMP_DIR}/unpaired.json" <<'JSON'
@@ -95,6 +112,35 @@ cat > "${TMP_DIR}/gamepad-warnings-only.log" <<'LOG'
 LOG
 bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/gamepad-warnings-only.log"
 bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/healthy-sunshine.log"
+
+echo "==> C-06b: keyboard-type tap log detection"
+cat > "${TMP_DIR}/kbdtype-ready.log" <<'LOG'
+[sunlight-kbdtype] tap ready uid=501 keyboard type forced to JIS (42)
+LOG
+bash install-sunshine.sh --check-kbdtype-log "${TMP_DIR}/kbdtype-ready.log" 501
+if bash install-sunshine.sh --check-kbdtype-log "${TMP_DIR}/kbdtype-ready.log" 502; then
+  echo "a tap ready line from another uid must not pass"
+  exit 1
+fi
+cat > "${TMP_DIR}/kbdtype-failed.log" <<'LOG'
+[sunlight-kbdtype] tap failed uid=501: not trusted for accessibility
+LOG
+if bash install-sunshine.sh --check-kbdtype-log "${TMP_DIR}/kbdtype-failed.log" 501; then
+  echo "a failed keyboard-type tap must not pass"
+  exit 1
+fi
+# The dylib retries tap creation while the user session settles, so the
+# installer must wait for the ready line instead of sampling once.
+if ! SUNLIGHT_TEST_CAPTURE_TIMEOUT=1 \
+  bash install-sunshine.sh --wait-kbdtype-only "${TMP_DIR}/kbdtype-ready.log" 501; then
+  echo "a present tap ready line must pass the wait"
+  exit 1
+fi
+if SUNLIGHT_TEST_CAPTURE_TIMEOUT=1 \
+  bash install-sunshine.sh --wait-kbdtype-only "${TMP_DIR}/kbdtype-failed.log" 501; then
+  echo "a missing tap ready line must fail the wait"
+  exit 1
+fi
 
 echo "==> C-08: capture wait scans offset window and ignores healthy boot noise"
 WORK_LOG_DIR="${TMP_DIR}/wait-logs"

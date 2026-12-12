@@ -31,3 +31,45 @@ fn c002_virtual_display_can_be_promoted_to_the_main_display() {
         );
     }
 }
+
+// @verifies C003
+#[test]
+fn c003_installer_forces_jis_keyboard_type_without_a_physical_keyboard() {
+    let installer = fs::read_to_string("install-sunshine.sh").expect("server installer script");
+    for required in [
+        "sunlight-kbdtype.dylib",
+        "--build-kbdtype-only",
+        "--check-kbdtype-log",
+        "--wait-kbdtype-only",
+        "check_keyboard_type_log",
+        "wait_for_keyboard_type_tap",
+    ] {
+        assert!(
+            installer.contains(required),
+            "installer is missing the keyboard-type contract: {required}"
+        );
+    }
+
+    let plist =
+        fs::read_to_string("installer/com.lizardbyte.sunshine.plist").expect("sunshine plist");
+    assert!(plist.contains("<key>DYLD_INSERT_LIBRARIES</key>"));
+    assert!(plist.contains("<string>/usr/local/lib/sunlight-kbdtype.dylib</string>"));
+
+    let helper =
+        fs::read_to_string("installer/sunlight-kbdtype.m").expect("keyboard-type helper source");
+    for required in [
+        "CGEventTapCreate",
+        "kCGSessionEventTap",
+        "sunlight_force_jis_keyboard_type",
+        "kCGEventTapDisabledByTimeout",
+    ] {
+        assert!(
+            helper.contains(required),
+            "keyboard-type helper is missing: {required}"
+        );
+    }
+
+    let header =
+        fs::read_to_string("installer/sunlight-kbdtype.h").expect("keyboard-type helper header");
+    assert!(header.contains("kSunlightJisKeyboardType = 42"));
+}

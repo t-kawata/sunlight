@@ -7,6 +7,8 @@ INPUT_SELECT_SOURCE="${SCRIPT_DIR}/installer/select-input-source.m"
 INPUT_SELECT_BIN="/usr/local/bin/sunlight-select-input"
 VDISPLAY_PLIST_SOURCE="${SCRIPT_DIR}/installer/com.macstudio.vdisplay.plist"
 SUNSHINE_PLIST_SOURCE="${SCRIPT_DIR}/installer/com.lizardbyte.sunshine.plist"
+KBDTYPE_SOURCE="${SCRIPT_DIR}/installer/sunlight-kbdtype.m"
+KBDTYPE_DYLIB="/usr/local/lib/sunlight-kbdtype.dylib"
 VDISPLAY_BIN="/usr/local/bin/macstudio-vdisplay"
 SUNSHINE_BIN="/opt/homebrew/bin/sunshine"
 INPUT_BROKER_APP="/Applications/VirtualHIDBroker.app"
@@ -119,6 +121,43 @@ check_sunshine_input_log() {
   ! grep -qiE "${SUNSHINE_INPUT_FAILURE_PATTERN}" "${log_file}"
 }
 
+# The keyboard-type dylib logs one ready line after it creates the session
+# tap. The uid check rejects the LoginWindow Sunshine instance's line, which
+# cannot carry the target user's Accessibility grant.
+check_keyboard_type_log() {
+  local log_file="$1"
+  local target_uid="${2:-}"
+  [[ -f "${log_file}" ]] || return 1
+  if [[ -n "${target_uid}" ]]; then
+    grep -qE "\[sunlight-kbdtype\] tap ready uid=${target_uid}( |$)" "${log_file}"
+  else
+    grep -q '\[sunlight-kbdtype\] tap ready ' "${log_file}"
+  fi
+}
+
+# The dylib retries tap creation for up to 15 seconds while the user session
+# settles. Sample the current boot window each second instead of checking once
+# and misreporting a slow-but-successful tap as a failure.
+wait_for_keyboard_type_tap() {
+  local log_file="$1"
+  local target_uid="$2"
+  local offset="${SUNSHINE_BOOT_OFFSET:-0}"
+  local attempt window_file
+  window_file="$(mktemp)"
+  for attempt in $(seq 1 "${SUNSHINE_CAPTURE_CHECK_TIMEOUT_SECONDS}"); do
+    if [[ -f "${log_file}" ]]; then
+      tail -c "+$((offset + 1))" "${log_file}" > "${window_file}" || true
+      if check_keyboard_type_log "${window_file}" "${target_uid}"; then
+        rm -f "${window_file}"
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  rm -f "${window_file}"
+  return 1
+}
+
 # Judge one log window (the bytes after start_offset) from a single Sunshine
 # boot. Capture failures are fatal before the main loop. Input-init failures
 # are also fatal, but only when they belong to THIS boot window; older boots
@@ -164,6 +203,7 @@ wait_for_sunshine_capture_ready() {
       # start of the new file instead of waiting forever on an empty tail.
       if [[ "${current_size}" -lt "${start_offset}" ]]; then
         start_offset=0
+        SUNSHINE_BOOT_OFFSET=0
       fi
       if [[ "${current_size}" -gt "${start_offset}" ]]; then
         tail -c "+$((start_offset + 1))" "${log_file}" > "${window_file}"
@@ -220,6 +260,17 @@ build_input_select() {
   local output_binary="$1"
   /usr/bin/clang -fobjc-arc -framework Carbon \
     "${INPUT_SELECT_SOURCE}" -o "${output_binary}"
+}
+
+# Force the host keyboard type to JIS without a physical keyboard. The Mac
+# Studio can run headless, and com.apple.keyboardtype is keyed by a connected
+# keyboard device, so no defaults entry can apply. Sunshine loads this dylib
+# and tags its synthesized key events with the JIS layout table instead.
+build_kbdtype_dylib() {
+  local output_dylib="$1"
+  mkdir -p "$(dirname "${output_dylib}")"
+  /usr/bin/clang -dynamiclib -O2 -framework ApplicationServices \
+    "${KBDTYPE_SOURCE}" -o "${output_dylib}"
 }
 
 # Puts the host on the Japanese input source, matching the dedicated JIS
@@ -289,6 +340,10 @@ case "${1:-}" in
     build_input_select "${2:?missing output path}"
     exit 0
     ;;
+  --build-kbdtype-only)
+    build_kbdtype_dylib "${2:?missing output path}"
+    exit 0
+    ;;
   --write-conf-only)
     write_sunshine_conf "${2:?missing conf directory}" "${3:?missing name}" ""
     exit 0
@@ -315,6 +370,16 @@ case "${1:-}" in
     ;;
   --check-sunshine-input-log)
     check_sunshine_input_log "${2:?missing Sunshine log path}"
+    exit $?
+    ;;
+  --check-kbdtype-log)
+    check_keyboard_type_log "${2:?missing Sunshine log path}" "${3:-}"
+    exit $?
+    ;;
+  --wait-kbdtype-only)
+    # Test hook: judge the same wait loop without launchd or sudo.
+    SUNSHINE_CAPTURE_CHECK_TIMEOUT_SECONDS="${SUNLIGHT_TEST_CAPTURE_TIMEOUT:-1}"
+    wait_for_keyboard_type_tap "${2:?missing Sunshine log path}" "${3:?missing target uid}"
     exit $?
     ;;
   --wait-capture-ready-only)
@@ -368,13 +433,16 @@ if ! xcode-select -p >/dev/null 2>&1; then
   echo "ERROR: Xcode Command Line Tools are required; complete the installer and rerun." >&2
   exit 1
 fi
-mkdir -p /usr/local/bin
+mkdir -p /usr/local/bin /usr/local/lib
 build_vdisplay_binary "${VDISPLAY_BIN}"
 chown root:wheel "${VDISPLAY_BIN}"
 chmod 755 "${VDISPLAY_BIN}"
 build_input_select "${INPUT_SELECT_BIN}"
 chown root:wheel "${INPUT_SELECT_BIN}"
 chmod 755 "${INPUT_SELECT_BIN}"
+build_kbdtype_dylib "${KBDTYPE_DYLIB}"
+chown root:wheel "${KBDTYPE_DYLIB}"
+chmod 644 "${KBDTYPE_DYLIB}"
 
 echo "==> [3/6] Writing Sunshine configuration"
 write_sunshine_conf "${USER_CONF_DIR}" "${TARGET_USER}" "${TARGET_USER}:staff"
@@ -408,8 +476,17 @@ ensure_input_broker || {
   echo "Installation is incomplete; rerun sudo bash install-sunshine.sh." >&2
   exit 1
 }
+# Capture the byte offset before the restart: the keyboard-type dylib logs
+# its ready line as soon as Sunshine loads, which can be before the capture
+# wait computes its own offset. Judging from the pre-restart offset keeps
+# that line inside the boot window.
+if [[ -f "${SUNSHINE_LOG}" ]]; then
+  SUNSHINE_BOOT_OFFSET="$(wc -c < "${SUNSHINE_LOG}" | tr -d ' ')"
+else
+  SUNSHINE_BOOT_OFFSET=0
+fi
 launchctl kickstart -k "gui/${TARGET_UID}/com.lizardbyte.sunshine"
-if ! wait_for_sunshine_capture_ready; then
+if ! wait_for_sunshine_capture_ready "${SUNSHINE_LOG}" "${SUNSHINE_BOOT_OFFSET}"; then
   echo "ERROR: Sunshine still cannot capture the virtual display after the TCC restart." >&2
   echo "       Recent Sunshine log:" >&2
   tail -n 30 "${SUNSHINE_LOG}" >&2 || true
@@ -444,6 +521,13 @@ if ! check_sunshine_input_log "${CURRENT_BOOT_WINDOW}"; then
   exit 1
 fi
 echo "Sunshine input is ready."
+if ! wait_for_keyboard_type_tap "${SUNSHINE_LOG}" "${TARGET_UID}"; then
+  echo "ERROR: the JIS keyboard-type tap did not start for ${TARGET_USER}." >&2
+  echo "       Add /opt/homebrew/bin/sunshine to Privacy & Security > Accessibility," >&2
+  echo "       then rerun sudo bash install-sunshine.sh." >&2
+  exit 1
+fi
+echo "JIS keyboard type is enforced for streamed input."
 
 echo "==> [6/6] Complete the Sunshine Web UI setup and PIN pairing."
 sudo -u "${TARGET_USER}" open "https://localhost:47990" || true

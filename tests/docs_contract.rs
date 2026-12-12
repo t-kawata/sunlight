@@ -64,3 +64,20 @@ fn c018_documentation_and_scripts_have_no_markdown_autolinks() {
         }
     }
 }
+
+#[test]
+fn c003_readmes_document_headless_jis_keyboard_forcing() {
+    let readme = fs::read_to_string("README.md").expect("README");
+    assert!(
+        readme.contains("no keyboard is connected"),
+        "README must document that the installer forces JIS without a keyboard"
+    );
+    assert!(readme.contains("JIS"));
+
+    let readme_ja = fs::read_to_string("README-JA.md").expect("README-JA");
+    assert!(
+        readme_ja.contains("キーボードが接続されていなくても"),
+        "README-JA must document that the installer forces JIS without a keyboard"
+    );
+    assert!(readme_ja.contains("JIS"));
+}

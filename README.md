@@ -90,6 +90,13 @@ again before it finishes, and writes `keyboard = enabled` and
 follow-up broker command on the Mac Studio; if the installer cannot verify
 input, it stops and says so instead of declaring success.
 
+Even when no keyboard is connected to the Mac Studio, the installer forces
+the host keyboard type to JIS (type 42) for streamed input. It loads a small
+helper into Sunshine that tags synthesized key events with the JIS layout, so
+the client's physical JIS key positions produce JIS characters. Secure Input
+windows (for example, password fields) are the only exception: macOS blocks
+event taps there.
+
 ### 3. Finish the server installation
 
 Return to the Mac Studio terminal and press Enter at the pairing prompt. The

@@ -8,6 +8,11 @@
   <array>
     <string>/opt/homebrew/bin/sunshine</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>DYLD_INSERT_LIBRARIES</key>
+    <string>/usr/local/lib/sunlight-kbdtype.dylib</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
