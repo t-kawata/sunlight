@@ -104,6 +104,50 @@ pub fn worker_arguments(
     arguments
 }
 
+/// Path of the per-host executable link used to launch a worker.
+///
+/// macOS derives the fullscreen Space name shown in Mission Control from the
+/// invoked executable name, not from the window title. Launching every worker
+/// through a link named after its host label therefore makes each Space show
+/// that label (for example `sh02`) instead of the shared binary name.
+pub fn worker_link_path(link_dir: &Path, host: &DiscoveredHost) -> PathBuf {
+    link_dir.join(&host.label)
+}
+
+/// Creates the per-host worker links, replacing any stale link or file.
+///
+/// Returns the link paths in selection order. A failed link creation aborts
+/// the launch rather than silently falling back to the shared binary name,
+/// which would show the wrong Space name.
+pub fn ensure_worker_links(
+    executable: &Path,
+    link_dir: &Path,
+    hosts: &[DiscoveredHost],
+) -> Result<Vec<PathBuf>, String> {
+    std::fs::create_dir_all(link_dir)
+        .map_err(|error| format!("failed to create worker link directory: {error}"))?;
+    let mut link_paths = Vec::with_capacity(hosts.len());
+    for host in hosts {
+        let link_path = worker_link_path(link_dir, host);
+        if link_path.symlink_metadata().is_ok() {
+            std::fs::remove_file(&link_path).map_err(|error| {
+                format!(
+                    "failed to replace stale worker link {}: {error}",
+                    link_path.display()
+                )
+            })?;
+        }
+        std::os::unix::fs::symlink(executable, &link_path).map_err(|error| {
+            format!(
+                "failed to create worker link {}: {error}",
+                link_path.display()
+            )
+        })?;
+        link_paths.push(link_path);
+    }
+    Ok(link_paths)
+}
+
 pub fn build_worker_command(
     executable: &Path,
     host: &DiscoveredHost,
@@ -216,6 +260,73 @@ mod tests {
 
         let verbose = Cli::parse_from(["sunlight", "--verbose"]);
         assert!(verbose.verbose);
+    }
+
+    // @verifies C009
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c009_worker_link_names_the_process_after_the_host_label() {
+        let link_dir = Path::new("/tmp/sunlight-workers");
+        let host = DiscoveredHost {
+            ip: "10.0.0.2".to_string(),
+            label: "sh02".to_string(),
+            server_hostname: "sh02".to_string(),
+            paired: true,
+        };
+        let link_path = worker_link_path(link_dir, &host);
+        assert_eq!(
+            link_path.file_name().and_then(|name| name.to_str()),
+            Some("sh02"),
+            "macOS derives the fullscreen Space name from the invoked \
+             executable name, so the worker must be launched through a link \
+             named after the host label"
+        );
+        assert!(
+            link_path.parent() == Some(link_dir),
+            "the worker link must live directly inside the workers directory"
+        );
+    }
+
+    // @verifies C009
+    #[test]
+    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    fn c009_worker_links_replace_stale_entries() -> Result<(), String> {
+        let unique = format!(
+            "sunlight-worker-link-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|error| error.to_string())?
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        let link_dir = root.join("workers");
+        let executable = root.join("sunlight");
+        let host = DiscoveredHost {
+            ip: "10.0.0.2".to_string(),
+            label: "sh02".to_string(),
+            server_hostname: "sh02".to_string(),
+            paired: true,
+        };
+
+        let first = ensure_worker_links(&executable, &link_dir, std::slice::from_ref(&host))?;
+        assert_eq!(first.len(), 1);
+        let link_path = first.into_iter().next().ok_or("one link expected")?;
+        assert_eq!(
+            std::fs::read_link(&link_path).map_err(|error| error.to_string())?,
+            executable
+        );
+
+        let second = ensure_worker_links(&executable, &link_dir, std::slice::from_ref(&host))?;
+        assert_eq!(second.len(), 1);
+        assert_eq!(
+            std::fs::read_link(&link_path).map_err(|error| error.to_string())?,
+            executable,
+            "a second launch must replace the stale link instead of failing"
+        );
+
+        std::fs::remove_dir_all(&root).map_err(|error| error.to_string())?;
+        Ok(())
     }
 
     // @verifies C009

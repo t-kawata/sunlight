@@ -142,10 +142,16 @@ fn spawn_workers(
 ) -> Result<(), String> {
     let executable =
         std::env::current_exe().map_err(|error| format!("failed to locate executable: {error}"))?;
-    for host in hosts {
+    let link_dir = if let Some(config_dir) = config_dir {
+        config_dir.join("workers")
+    } else {
+        ClientIdentity::default_config_dir().join("workers")
+    };
+    let link_paths = sunlight_client::cli::ensure_worker_links(&executable, &link_dir, hosts)?;
+    for (host, link_path) in hosts.iter().zip(link_paths.iter()) {
         println!("Launching worker for {} ({})...", host.label, host.ip);
         let mut command = build_worker_command(
-            &executable,
+            link_path,
             host,
             config_dir,
             fps,
