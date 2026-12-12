@@ -20,7 +20,7 @@ inquire = "0.9.4"
 winit = "0.30.13"
 raw-window-handle = "0.6.2"
 objc2 = "0.6.4"
-objc2-app-kit = { version = "0.3.2", features = ["NSWindow", "NSView", "NSResponder", "NSEvent"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSWindow", "NSView"] }
 softbuffer = "0.4.8"
 openh264 = "0.9.8"
 font8x8 = "0.3.1"

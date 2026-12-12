@@ -7,7 +7,7 @@ use winit::keyboard::KeyCode;
 
 use crate::app::{ConnectionController, ConnectionState, SystemClock};
 use crate::identity::ClientIdentity;
-use crate::input::{MACOS_JIS_KANA_KEYCODE, japanese_input_switch_events, keycode_to_win32_vk};
+use crate::input::{WINDOWS_VK_KANA, keycode_to_win32_vk};
 use crate::pairing::{HttpPairingApi, PinApprovalMode, generate_pin, pair_with_host};
 use crate::render::VideoRenderer;
 use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
@@ -193,19 +193,18 @@ fn send_input_roundtrip(
         return Err("could not read the e2e_target event log".to_string());
     }
 
-    // The kana key is sent as Control+Space (the macOS input-source switch
-    // chord). The host consumes that chord itself, so no Space key event
-    // reaches the target; the harness proves the switch by reading the host's
-    // input source before and after this run. Send it last so the input-source
-    // change cannot race the target observations above.
-    let switch_events = japanese_input_switch_events(MACOS_JIS_KANA_KEYCODE)
-        .ok_or_else(|| "JIS kana keycode has no input switch".to_string())?;
-    for key_event in switch_events {
-        controller
-            .transport
-            .send_key(key_event.vk, key_event.action, key_event.modifiers);
-        std::thread::sleep(E2E_INPUT_SETTLE);
-    }
+    // Forward the genuine JIS kana key (VK_KANA) and let the host decide what
+    // it means. The harness starts on ABC and proves the host switched to a
+    // Kotoeri source, which only happens when the host receives a real kana
+    // key. Sent last so the switch cannot race the observations above.
+    controller
+        .transport
+        .send_key(WINDOWS_VK_KANA, KEY_ACTION_DOWN, 0);
+    std::thread::sleep(E2E_INPUT_SETTLE);
+    controller
+        .transport
+        .send_key(WINDOWS_VK_KANA, KEY_ACTION_UP, 0);
+    std::thread::sleep(E2E_INPUT_SETTLE);
     Ok(())
 }
 

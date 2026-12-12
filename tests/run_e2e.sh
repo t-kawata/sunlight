@@ -155,8 +155,8 @@ curl -sS -m 10 -k "http://127.0.0.1:47989/serverinfo" | grep -q '<root status_co
 }
 
 echo "==> Running the client E2E and proving same-controller restart"
-# Start from alphanumeric so the client's Control+Space chord can only end on
-# the Japanese source if Sunshine and the broker actually delivered it.
+# Start from alphanumeric so the genuine kana key sent by the client can only
+# end on the Japanese source if Sunshine and the broker actually delivered it.
 "${WORK_DIR}/input_source_probe" ABC
 ./target/release/sunlight \
   --e2e-verify 127.0.0.1 \
@@ -169,7 +169,7 @@ echo "==> Running the client E2E and proving same-controller restart"
 FINAL_INPUT_SOURCE="$("${WORK_DIR}/input_source_probe")"
 echo "Host input source after the stream: ${FINAL_INPUT_SOURCE}"
 if [[ "${FINAL_INPUT_SOURCE}" != *Kotoeri* ]]; then
-  echo "FAIL: the kana chord did not switch the host input source" >&2
+  echo "FAIL: the kana key did not switch the host input source" >&2
   exit 1
 fi
 

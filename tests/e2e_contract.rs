@@ -14,10 +14,10 @@ fn c016_e2e_harness_and_keyable_target_contract() {
     let harness = fs::read_to_string("tests/run_e2e.sh").expect("e2e harness");
     assert!(harness.contains("--e2e-restart-cmd"));
     let e2e_source = fs::read_to_string("src/e2e.rs").expect("e2e client source");
-    assert!(e2e_source.contains("japanese_input_switch_events"));
-    // The kana chord must be proven end to end: the harness sets the host to
-    // alphanumeric input, the client sends Control+Space through Sunshine,
-    // and the harness asserts the host ended on the Japanese source.
+    assert!(e2e_source.contains("WINDOWS_VK_KANA"));
+    // The kana key must be proven end to end: the harness sets the host to
+    // alphanumeric input, the client sends the genuine VK_KANA through
+    // Sunshine, and the harness asserts the host ended on the Japanese source.
     assert!(harness.contains("input_source_probe"));
     assert!(harness.contains("did not switch the host input source"));
     assert!(harness.contains("curl -sS -m 10"));

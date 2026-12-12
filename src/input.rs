@@ -174,9 +174,13 @@ pub fn keycode_to_win32_vk(code: KeyCode) -> Option<i16> {
         // codes are the kana/eisu/convert keys instead of dead keys.
         KeyCode::IntlYen => 0xDC,
         KeyCode::IntlRo => 0xE2,
-        // KanaMode/Lang1/Lang2 are handled by `japanese_input_switch_events_for`
-        // as the Control+Space chord; their virtual keys are dead keys.
-        KeyCode::KanaMode | KeyCode::Lang1 | KeyCode::Lang2 => return None,
+        // VK_KANA is the portable code for the JIS kana key. Sunshine forwards
+        // its low byte to libvirtualhid, which posts kVK_JIS_Kana on macOS.
+        KeyCode::KanaMode | KeyCode::Lang1 => 0x15,
+        // The eisu key has no Windows virtual key, so this protocol cannot
+        // carry it; libvirtualhid has no portable code that maps to
+        // kVK_JIS_Eisu either.
+        KeyCode::Lang2 => return None,
         KeyCode::Convert => 0x1C,
         KeyCode::NonConvert => 0x1D,
         KeyCode::Numpad0 => 0x60,
@@ -215,16 +219,19 @@ pub struct ScrollCoalescer {
 /// Mapping the raw keycode here keeps those keys working on JIS hardware.
 pub fn macos_keycode_to_win32_vk(macos_key_code: u16) -> Option<i16> {
     let virtual_key: u16 = match macos_key_code {
-        // JIS kana (0x68) and eisu (0x66) have no usable virtual key: a
-        // synthetic kVK_JIS_Kana does not switch the host input source, so
-        // `japanese_input_switch_events` handles them as Control+Space.
-        0x5E => 0xE2, // JIS ro
-        0x5D => 0xDC, // JIS yen
-        0x0C => 0x51, // Q
-        0x41 => 0x6E, // numpad decimal
-        0x4E => 0x6D, // numpad subtract
-        0x4C => 0x0D, // numpad enter
-        0x3B => 0xA2, // left control
+        // VK_KANA is the genuine portable code for the JIS kana key;
+        // libvirtualhid maps it back to kVK_JIS_Kana on the host.
+        0x68 => 0x15, // JIS kana
+        // The eisu key (0x66) has no portable code in libvirtualhid's macOS
+        // backend, so it cannot be forwarded as itself.
+        0x66 => return None, // JIS eisu
+        0x5E => 0xE2,        // JIS ro
+        0x5D => 0xDC,        // JIS yen
+        0x0C => 0x51,        // Q
+        0x41 => 0x6E,        // numpad decimal
+        0x4E => 0x6D,        // numpad subtract
+        0x4C => 0x0D,        // numpad enter
+        0x3B => 0xA2,        // left control
         _ => return None,
     };
     Some((0x8000u16 | virtual_key) as i16)
@@ -289,161 +296,84 @@ pub struct BrowserNavigationKeyEvent {
     pub modifiers: i8,
 }
 
-/// Raw macOS keycodes of the JIS kana and eisu keys.
+/// Raw macOS keycode of the JIS kana key.
 ///
-/// A synthetic `kVK_JIS_Kana` event does not switch the host input source:
-/// CoreGraphics gives it a single-space Unicode string instead of the
-/// private-use character a real JIS keyboard reports, and the input method
-/// consumes it without switching. macOS switches input sources on
-/// Control+Space, so both keys are re-emitted as that system chord.
+/// macOS consumes the kana key-down to switch the local input source, so the
+/// client usually observes only the key-up. The stream synthesizes the host
+/// tap from that key-up instead of depending on a key-down it may never see.
 pub const MACOS_JIS_KANA_KEYCODE: u16 = 0x68;
+
+/// Raw macOS keycode of the JIS eisu key.
+///
+/// The host stack has no portable code for this key, so the stream cannot
+/// forward it; the constant keeps the key recognizable in diagnostics.
 pub const MACOS_JIS_EISU_KEYCODE: u16 = 0x66;
 
-fn input_source_switch_events() -> [BrowserNavigationKeyEvent; 4] {
-    let control_vk = (0x8000u16 | 0xA2) as i16;
-    let space_vk = (0x8000u16 | 0x20) as i16;
-    [
-        BrowserNavigationKeyEvent {
-            vk: control_vk,
-            action: KEY_PRESS_ACTION,
-            modifiers: MODIFIER_CTRL,
-        },
-        BrowserNavigationKeyEvent {
-            vk: space_vk,
-            action: KEY_PRESS_ACTION,
-            modifiers: MODIFIER_CTRL,
-        },
-        BrowserNavigationKeyEvent {
-            vk: space_vk,
-            action: KEY_RELEASE_ACTION,
-            modifiers: MODIFIER_CTRL,
-        },
-        BrowserNavigationKeyEvent {
-            vk: control_vk,
-            action: KEY_RELEASE_ACTION,
-            modifiers: 0,
-        },
-    ]
-}
-
-/// Builds the Control+Space chord sequence that switches the host's macOS
-/// input source.
+/// Normalized Windows virtual key for the JIS kana key.
 ///
-/// The kana key presses the chord once to reach a Japanese input source.
-/// The eisu key presses it twice so a two-source host (alphanumeric and
-/// Japanese) returns to alphanumeric from either state.
-pub fn japanese_input_switch_events(macos_key_code: u16) -> Option<Vec<BrowserNavigationKeyEvent>> {
-    match macos_key_code {
-        MACOS_JIS_KANA_KEYCODE | MACOS_JIS_EISU_KEYCODE => {
-            Some(input_source_switch_events().to_vec())
-        }
-        _ => None,
+/// Sunshine masks the 0x8000 prefix and passes 0x15 to libvirtualhid, whose
+/// macOS backend posts `kVK_JIS_Kana` (0x68) on the host.
+pub const WINDOWS_VK_KANA: i16 = (0x8000u16 | 0x15) as i16;
+
+/// Whether this key event is the JIS kana key.
+pub fn is_jis_kana_key(physical_key: PhysicalKey, logical_key: &Key) -> bool {
+    if let PhysicalKey::Code(code) = physical_key {
+        return matches!(code, KeyCode::KanaMode | KeyCode::Lang1);
     }
+    raw_macos_keycode_of_event(physical_key, logical_key) == Some(MACOS_JIS_KANA_KEYCODE)
 }
 
-/// Sends the input-source switch once per physical key press.
+/// Whether this key event is the JIS eisu key.
+pub fn is_jis_eisu_key(physical_key: PhysicalKey, logical_key: &Key) -> bool {
+    if let PhysicalKey::Code(code) = physical_key {
+        return matches!(code, KeyCode::Lang2);
+    }
+    raw_macos_keycode_of_event(physical_key, logical_key) == Some(MACOS_JIS_EISU_KEYCODE)
+}
+
+/// Host key transitions produced by one JIS kana key event.
 ///
-/// While the client's own input method owns the kana key it consumes the
-/// key-down, so only the key-up reaches the client. Tracking the press lets
-/// the release fire the switch when that happens, without switching twice
-/// when both arrive.
-#[derive(Debug, Default)]
-pub struct KanaSwitch {
-    kana_pressed: bool,
-    eisu_pressed: bool,
-}
-
-impl KanaSwitch {
-    pub fn new() -> Self {
-        Self::default()
+/// The local input-source switch swallows the key-down, so the host tap is
+/// synthesized from the key-up. A delivered key-down produces nothing:
+/// acting on both ends of one physical press would tap the host key twice.
+pub fn kana_key_transitions(is_pressed: bool) -> &'static [(i16, i8)] {
+    if is_pressed {
+        &[]
+    } else {
+        &[
+            (WINDOWS_VK_KANA, KEY_PRESS_ACTION),
+            (WINDOWS_VK_KANA, KEY_RELEASE_ACTION),
+        ]
     }
-
-    /// Returns the chord to send for one JIS key transition, if any.
-    pub fn on_event(
-        &mut self,
-        macos_key_code: u16,
-        is_pressed: bool,
-    ) -> Option<Vec<BrowserNavigationKeyEvent>> {
-        let pressed_flag = match macos_key_code {
-            MACOS_JIS_KANA_KEYCODE => &mut self.kana_pressed,
-            MACOS_JIS_EISU_KEYCODE => &mut self.eisu_pressed,
-            _ => return None,
-        };
-        if is_pressed {
-            *pressed_flag = true;
-            return japanese_input_switch_events(macos_key_code);
-        }
-        if *pressed_flag {
-            // The press already switched; this release is its tail.
-            *pressed_flag = false;
-            return None;
-        }
-        // The client input method swallowed the press, so the release is the
-        // first event we see for this physical press. Mark it as consumed so
-        // a duplicated release cannot switch a second time.
-        *pressed_flag = true;
-        japanese_input_switch_events(macos_key_code)
-    }
-}
-
-/// Whether a raw macOS keycode is a JIS input-source key handled by the
-/// Control+Space chord instead of the virtual-key path.
-pub fn is_japanese_input_switch_key(macos_key_code: u16) -> bool {
-    matches!(
-        macos_key_code,
-        MACOS_JIS_KANA_KEYCODE | MACOS_JIS_EISU_KEYCODE
-    )
-}
-
-/// Whether a classified key is a JIS input-source key.
-///
-/// winit normally leaves the kana key unidentified, but a build that does
-/// classify it would otherwise fall through to the dead virtual-key path.
-pub fn is_japanese_input_switch_code(code: KeyCode) -> bool {
-    matches!(code, KeyCode::KanaMode | KeyCode::Lang1 | KeyCode::Lang2)
-}
-
-/// Resolves the input-switch chord for one key event, from either the raw
-/// macOS keycode or the classified key code.
-pub fn japanese_input_switch_events_for(
-    physical_key: PhysicalKey,
-    logical_key: &Key,
-) -> Option<Vec<BrowserNavigationKeyEvent>> {
-    if let PhysicalKey::Code(code) = physical_key
-        && is_japanese_input_switch_code(code)
-    {
-        let keycode = match code {
-            KeyCode::Lang2 => MACOS_JIS_EISU_KEYCODE,
-            _ => MACOS_JIS_KANA_KEYCODE,
-        };
-        return japanese_input_switch_events(keycode);
-    }
-    let raw_keycode = raw_macos_keycode_of_event(physical_key, logical_key)?;
-    japanese_input_switch_events(raw_keycode)
 }
 
 /// Describes how one key event was routed, for runtime diagnostics.
 ///
-/// The description names the path taken (`kana chord`, `VK ...`, or
-/// `dropped`) so an operator can tell from a single log line whether the
-/// kana key reached the dispatcher at all.
+/// The description names the path taken (`kana key`, `eisu key`, `VK ...`, or
+/// `dropped`) so an operator can tell from a single log line whether the JIS
+/// keys reached the dispatcher at all.
 pub fn describe_key_event(
     physical_key: PhysicalKey,
     logical_key: &Key,
     is_pressed: bool,
 ) -> String {
-    let switch = japanese_input_switch_events_for(physical_key, logical_key);
-    match switch {
-        Some(events) if is_pressed => format!("kana chord: {} synthetic events", events.len()),
-        Some(_) => "kana chord release swallowed".to_string(),
-        None => match resolve_key_to_win32_vk(physical_key, logical_key) {
-            Some(vk) => format!(
-                "VK {:#06x} {}",
-                vk as u16,
-                if is_pressed { "press" } else { "release" }
-            ),
-            None => format!("dropped: physical={physical_key:?} logical={logical_key:?}"),
-        },
+    if is_jis_kana_key(physical_key, logical_key) {
+        return if is_pressed {
+            "JIS kana key-down swallowed by the local input-source switch".to_string()
+        } else {
+            format!("JIS kana key-up: forwarding a VK {WINDOWS_VK_KANA:#06x} tap")
+        };
+    }
+    if is_jis_eisu_key(physical_key, logical_key) {
+        return "JIS eisu key: no portable key code on the host stack".to_string();
+    }
+    match resolve_key_to_win32_vk(physical_key, logical_key) {
+        Some(vk) => format!(
+            "VK {:#06x} {}",
+            vk as u16,
+            if is_pressed { "press" } else { "release" }
+        ),
+        None => format!("dropped: physical={physical_key:?} logical={logical_key:?}"),
     }
 }
 
@@ -737,10 +667,10 @@ mod tests {
         let normalized = |vk: u16| Some((0x8000u16 | vk) as i16);
         assert_eq!(keycode_to_win32_vk(KeyCode::IntlYen), normalized(0xDC));
         assert_eq!(keycode_to_win32_vk(KeyCode::IntlRo), normalized(0xE2));
-        assert_eq!(keycode_to_win32_vk(KeyCode::KanaMode), None);
+        assert_eq!(keycode_to_win32_vk(KeyCode::KanaMode), normalized(0x15));
         assert_eq!(keycode_to_win32_vk(KeyCode::Convert), normalized(0x1C));
         assert_eq!(keycode_to_win32_vk(KeyCode::NonConvert), normalized(0x1D));
-        assert_eq!(keycode_to_win32_vk(KeyCode::Lang1), None);
+        assert_eq!(keycode_to_win32_vk(KeyCode::Lang1), normalized(0x15));
         assert_eq!(keycode_to_win32_vk(KeyCode::Lang2), None);
     }
 
@@ -749,7 +679,7 @@ mod tests {
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
     fn c013_macos_jis_scancodes_map_to_kana_eisu_and_ro() {
         let normalized = |vk: u16| Some((0x8000u16 | vk) as i16);
-        assert_eq!(macos_keycode_to_win32_vk(0x68), None);
+        assert_eq!(macos_keycode_to_win32_vk(0x68), normalized(0x15));
         assert_eq!(macos_keycode_to_win32_vk(0x66), None);
         assert_eq!(macos_keycode_to_win32_vk(0x5E), normalized(0xE2));
         assert_eq!(macos_keycode_to_win32_vk(0x5D), normalized(0xDC));
@@ -765,6 +695,13 @@ mod tests {
         );
         assert_eq!(
             resolve_key_to_win32_vk(
+                PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x68)),
+                &Key::Unidentified(NativeKey::MacOS(0x68)),
+            ),
+            normalized(0x15)
+        );
+        assert_eq!(
+            resolve_key_to_win32_vk(
                 PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x66)),
                 &Key::Unidentified(NativeKey::MacOS(0x66)),
             ),
@@ -777,9 +714,22 @@ mod tests {
             ),
             Some(0x68)
         );
-        assert!(is_japanese_input_switch_key(0x68));
-        assert!(is_japanese_input_switch_key(0x66));
-        assert!(!is_japanese_input_switch_key(0x5E));
+        assert!(is_jis_kana_key(
+            PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x68)),
+            &Key::Unidentified(NativeKey::MacOS(0x68)),
+        ));
+        assert!(is_jis_eisu_key(
+            PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x66)),
+            &Key::Unidentified(NativeKey::MacOS(0x66)),
+        ));
+        assert!(!is_jis_kana_key(
+            PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x66)),
+            &Key::Unidentified(NativeKey::MacOS(0x66)),
+        ));
+        assert!(!is_jis_kana_key(
+            PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x5E)),
+            &Key::Unidentified(NativeKey::MacOS(0x5E)),
+        ));
     }
 
     // @verifies C013
@@ -978,44 +928,48 @@ mod tests {
     // @verifies C013
     #[test]
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-    fn c013_kana_and_eisu_keys_switch_the_host_input_source() {
-        let kana = japanese_input_switch_events(0x68).expect("kana mapping");
-        assert_eq!(kana.len(), 4);
-        assert_eq!(kana[0].vk, (0x8000u16 | 0xA2) as i16);
-        assert_eq!(kana[0].action, KEY_PRESS_ACTION);
-        assert_eq!(kana[0].modifiers, MODIFIER_CTRL);
-        assert_eq!(kana[1].vk, (0x8000u16 | 0x20) as i16);
-        assert_eq!(kana[1].action, KEY_PRESS_ACTION);
-        assert_eq!(kana[1].modifiers, MODIFIER_CTRL);
-        assert_eq!(kana[2].vk, (0x8000u16 | 0x20) as i16);
-        assert_eq!(kana[2].action, KEY_RELEASE_ACTION);
-        assert_eq!(kana[3].vk, (0x8000u16 | 0xA2) as i16);
-        assert_eq!(kana[3].action, KEY_RELEASE_ACTION);
-        assert_eq!(kana[3].modifiers, 0);
+    fn c013_kana_key_is_forwarded_as_the_genuine_kana_virtual_key() {
+        assert_eq!(WINDOWS_VK_KANA, (0x8000u16 | 0x15) as i16);
 
-        // A host with two input sources switches source on one chord, so the
-        // eisu key toggles once rather than twice.
-        let eisu = japanese_input_switch_events(0x66).expect("eisu mapping");
-        assert_eq!(eisu.len(), 4);
-        assert_eq!(eisu[1].vk, (0x8000u16 | 0x20) as i16);
-        assert_eq!(eisu[2].action, KEY_RELEASE_ACTION);
-        assert_eq!(eisu[3].action, KEY_RELEASE_ACTION);
-
-        assert!(japanese_input_switch_events(0x00).is_none());
-        assert!(japanese_input_switch_events(0x5E).is_none());
-
-        assert!(is_japanese_input_switch_code(KeyCode::KanaMode));
-        assert!(is_japanese_input_switch_code(KeyCode::Lang1));
-        assert!(is_japanese_input_switch_code(KeyCode::Lang2));
-        assert!(!is_japanese_input_switch_code(KeyCode::KeyA));
-        assert!(
-            describe_key_event(
-                PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x68)),
-                &Key::Unidentified(NativeKey::MacOS(0x68)),
-                true,
-            )
-            .contains("kana chord")
+        let kana_press = describe_key_event(
+            PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x68)),
+            &Key::Unidentified(NativeKey::MacOS(0x68)),
+            true,
         );
+        assert!(kana_press.contains("kana"));
+
+        let kana_release = describe_key_event(
+            PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x68)),
+            &Key::Unidentified(NativeKey::MacOS(0x68)),
+            false,
+        );
+        assert!(kana_release.contains("forwarding"));
+        assert!(kana_release.contains("VK"));
+
+        let eisu = describe_key_event(
+            PhysicalKey::Unidentified(NativeKeyCode::MacOS(0x66)),
+            &Key::Unidentified(NativeKey::MacOS(0x66)),
+            true,
+        );
+        assert!(eisu.contains("eisu"));
+        assert!(eisu.contains("no portable key code"));
+
+        // Classified JIS keys use the same virtual key as the raw keycode.
+        assert_eq!(
+            resolve_key_to_win32_vk(
+                PhysicalKey::Code(KeyCode::KanaMode),
+                &Key::Named(winit::keyboard::NamedKey::Alt),
+            ),
+            Some(WINDOWS_VK_KANA)
+        );
+        assert_eq!(
+            resolve_key_to_win32_vk(
+                PhysicalKey::Code(KeyCode::Lang2),
+                &Key::Named(winit::keyboard::NamedKey::Alt),
+            ),
+            None
+        );
+
         assert!(
             describe_key_event(
                 PhysicalKey::Code(KeyCode::KeyA),
@@ -1024,61 +978,23 @@ mod tests {
             )
             .contains("VK")
         );
-        let classified_kana = japanese_input_switch_events_for(
-            PhysicalKey::Code(KeyCode::KanaMode),
-            &Key::Named(winit::keyboard::NamedKey::Alt),
-        )
-        .expect("classified kana mapping");
-        assert_eq!(classified_kana.len(), 4);
-        let classified_eisu = japanese_input_switch_events_for(
-            PhysicalKey::Code(KeyCode::Lang2),
-            &Key::Named(winit::keyboard::NamedKey::Alt),
-        )
-        .expect("classified eisu mapping");
-        assert_eq!(classified_eisu.len(), 4);
     }
 
     // @verifies C013
     #[test]
     // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-    fn c013_kana_switch_survives_a_press_swallowed_by_the_client_ime() {
-        // While the client input method owns the kana key it consumes the
-        // key-down and only the key-up arrives. The switch must still happen
-        // exactly once, on that release.
-        let mut swallowed_press = KanaSwitch::default();
-        assert!(
-            swallowed_press
-                .on_event(MACOS_JIS_KANA_KEYCODE, false)
-                .is_some()
+    fn c013_kana_tap_is_synthesized_from_the_key_up() {
+        // The local input-source switch may consume the key-down, so the
+        // key-up has to carry the complete tap. A delivered key-down produces
+        // nothing, which keeps one physical press from tapping twice.
+        assert!(kana_key_transitions(true).is_empty());
+        assert_eq!(
+            kana_key_transitions(false),
+            &[
+                (WINDOWS_VK_KANA, KEY_PRESS_ACTION),
+                (WINDOWS_VK_KANA, KEY_RELEASE_ACTION),
+            ]
         );
-        assert!(
-            swallowed_press
-                .on_event(MACOS_JIS_KANA_KEYCODE, false)
-                .is_none(),
-            "a release without a press must switch only once"
-        );
-
-        // A normal press/release pair switches exactly once, on the press.
-        let mut normal = KanaSwitch::default();
-        assert!(
-            normal.on_event(MACOS_JIS_KANA_KEYCODE, true).is_some(),
-            "the press must switch"
-        );
-        assert!(
-            normal.on_event(MACOS_JIS_KANA_KEYCODE, false).is_none(),
-            "the release after a delivered press must not switch again"
-        );
-
-        // Eisu uses the same one-chord toggle.
-        let mut eisu = KanaSwitch::default();
-        assert!(
-            eisu.on_event(MACOS_JIS_EISU_KEYCODE, true).is_some(),
-            "the eisu press must switch"
-        );
-
-        // Unrelated keys never switch.
-        let mut other = KanaSwitch::default();
-        assert!(other.on_event(0x00, true).is_none());
     }
 
     // @verifies C013

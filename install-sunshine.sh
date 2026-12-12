@@ -228,18 +228,21 @@ build_input_select() {
     "${INPUT_SELECT_SOURCE}" -o "${output_binary}"
 }
 
-# Puts the host on the alphanumeric layout so the kana key's Control+Space
-# toggle reaches Japanese from a known state. Moonlight streams key
-# positions, so an unpredictable host layout shows up as wrong characters.
-select_alphanumeric_input() {
+# Puts the host on the Japanese input source, matching the dedicated JIS
+# keyboard this client is used with. Moonlight streams key positions, so the
+# host layout must match the client keyboard: an ABC (US) layout turns
+# Shift+BracketLeft into "{" instead of the JIS "、" and Alt+Backslash into a
+# different glyph. With the Japanese source selected first, the kana/eisu
+# toggle stays predictable: pressing kana again reaches ABC, eisu returns.
+select_jis_input() {
   local target_user="$1"
   if [[ ! -x "${INPUT_SELECT_BIN}" ]]; then
     return 0
   fi
-  if sudo -u "${target_user}" "${INPUT_SELECT_BIN}" ABC; then
-    echo "Host input source set to the alphanumeric layout."
+  if sudo -u "${target_user}" "${INPUT_SELECT_BIN}" "Kotoeri.RomajiTyping.Japanese"; then
+    echo "Host input source set to Japanese (JIS)."
   else
-    echo "WARNING: could not select the ABC input source; the kana key still toggles." >&2
+    echo "WARNING: could not select the Japanese input source; punctuation keys may differ." >&2
   fi
 }
 
@@ -384,7 +387,7 @@ echo "==> [3/6] Writing Sunshine configuration"
 write_sunshine_conf "${USER_CONF_DIR}" "${TARGET_USER}" "${TARGET_USER}:staff"
 write_sunshine_conf "${ROOT_CONF_DIR}" "${TARGET_USER}" "root:wheel"
 ensure_japanese_input "${TARGET_USER}"
-select_alphanumeric_input "${TARGET_USER}"
+select_jis_input "${TARGET_USER}"
 
 echo "==> [4/6] Installing LaunchAgents"
 write_plists "/Library/LaunchAgents"

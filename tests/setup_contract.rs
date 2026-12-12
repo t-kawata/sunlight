@@ -169,7 +169,8 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "TextInputMenuAgent",
         "select-input-source.m",
         "sunlight-select-input",
-        "select_alphanumeric_input",
+        "select_jis_input",
+        "Kotoeri.RomajiTyping.Japanese",
     ] {
         assert!(
             script.contains(required),

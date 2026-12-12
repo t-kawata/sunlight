@@ -150,19 +150,16 @@ Quick Start scripts.
 
 ### Japanese keyboard
 
-Moonlight streams physical key positions, not characters, so the host
-interprets each key with its own input source. VNC sends characters instead,
-which is why layout differences never showed up there. Keep both Macs on the
-same keyboard layout family (both JIS Japanese, or both ANSI US); the
-punctuation keys differ between the two layouts.
+Moonlight streams key positions, so the host types with its own input
+source. Keep both Macs on the same layout family (JIS with JIS, US with US).
+`install-sunshine.sh` puts the Mac Studio on the Japanese source. The かな
+key is forwarded as the Mac Studio's own kana key, so it switches the host
+to Japanese input; type romaji and the host composes the kana.
 
-`install-sunshine.sh` enables a Japanese input source, binds Control+Space to
-input-source switching, and puts the host on the ABC layout to start. The
-かな and 英数 keys send that Control+Space chord, because a synthetic kana
-key event never reaches the host input method. With two sources, one press
-toggles between them: かな selects Japanese and 英数 selects alphanumeric.
-After switching to Japanese, type romaji on the MacBook Pro and the host
-input method composes the kana.
+The 英数 key has no equivalent in the Moonlight key protocol: the host's
+input backend (libvirtualhid) does not map it, so it cannot be forwarded.
+To return to ABC, choose ABC from the host's input-source menu in the menu
+bar (move the pointer to the top edge to reveal the menu bar in fullscreen).
 
 ### Switch spaces
 
