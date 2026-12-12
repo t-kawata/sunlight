@@ -100,6 +100,13 @@ check_sunshine_log() {
   ! grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder' "${log_file}"
 }
 
+# Sunlight input failures are keyboard/mouse only. Gamepad warnings
+# ('gamepads.virtualhid-not-available', 'No gamepad input is available') are
+# logged by every Sunshine boot when no virtual gamepad answers yet; Sunlight
+# never uses gamepads, so they must never fail installation (2026-12-12 false
+# failure on a healthy Mac Studio boot).
+SUNSHINE_INPUT_FAILURE_PATTERN='accessibility permission.*(denied|not granted|failed)|failed to create.*accessibility|AXIsProcessTrusted.*(false|denied|not trusted)|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse) failed'
+
 check_sunshine_input_log() {
   # Input failures must be judged on the current boot window only. Scanning
   # the whole appended launchd log fails every later healthy restart because
@@ -107,7 +114,7 @@ check_sunshine_input_log() {
   # the window extracted by wait_for_sunshine_capture_ready (or a test file).
   local log_file="$1"
   [[ -f "${log_file}" ]] || return 1
-  ! grep -qiE 'accessibility permission.*(denied|not granted|failed)|failed to create.*accessibility|AXIsProcessTrusted.*(false|denied|not trusted)|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet) failed' "${log_file}"
+  ! grep -qiE "${SUNSHINE_INPUT_FAILURE_PATTERN}" "${log_file}"
 }
 
 # Judge one log window (the bytes after start_offset) from a single Sunshine
@@ -123,7 +130,7 @@ judge_sunshine_boot_window() {
   if grep -qE 'No screen capture permission|Platform failed to initialize|Unable to find display or encoder' "${window_log}"; then
     return 1
   fi
-  if grep -qiE 'accessibility permission.*(denied|not granted|failed)|failed to create.*accessibility|AXIsProcessTrusted.*(false|denied|not trusted)|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet) failed' "${window_log}"; then
+  if grep -qiE "${SUNSHINE_INPUT_FAILURE_PATTERN}" "${window_log}"; then
     return 1
   fi
   grep -q 'Starting main loop' "${window_log}"
@@ -165,7 +172,7 @@ wait_for_sunshine_capture_ready() {
           return 1
         fi
         if grep -q 'Starting main loop' "${window_file}" && \
-           grep -qiE 'accessibility permission.*(denied|not granted|failed)|failed to create.*accessibility|AXIsProcessTrusted.*(false|denied|not trusted)|No gamepad input is available|gamepads\.virtualhid-not-available|Unable to create libvirtualhid runtime|create libvirtualhid (keyboard|mouse|touchscreen|pen tablet) failed' "${window_file}"; then
+           grep -qiE "${SUNSHINE_INPUT_FAILURE_PATTERN}" "${window_file}"; then
           return 1
         fi
       fi

@@ -72,13 +72,20 @@ if bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/accessibility
   exit 1
 fi
 cat > "${TMP_DIR}/virtualhid-failed.log" <<'LOG'
-[2026-12-12 10:11:48.288]: Info: Starting main loop
-[2026-12-12 10:11:48.299]: Warning: No gamepad input is available
+[2026-12-12 10:11:48.288]: Error: create libvirtualhid keyboard failed
+[2026-12-12 10:11:48.299]: Info: Starting main loop
 LOG
 if bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/virtualhid-failed.log"; then
-  echo "virtual HID failure must not pass the input gate"
+  echo "virtual HID keyboard failure must not pass the input gate"
   exit 1
 fi
+# Gamepad-only warnings are not keyboard/mouse failures and must pass.
+cat > "${TMP_DIR}/gamepad-warnings-only.log" <<'LOG'
+[2026-12-12 10:11:48.299]: Warning: Gamepad auto is disabled due to gamepads.virtualhid-not-available
+[2026-12-12 10:11:48.299]: Warning: No gamepad input is available
+[2026-12-12 10:11:48.742]: Info: Starting main loop
+LOG
+bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/gamepad-warnings-only.log"
 bash install-sunshine.sh --check-sunshine-input-log "${TMP_DIR}/healthy-sunshine.log"
 
 echo "==> C-08: capture wait scans offset window and ignores healthy boot noise"
@@ -101,16 +108,33 @@ if ! SUNLIGHT_TEST_SUNSHINE_LOG="${WORK_LOG_DIR}/sunshine.out.log" SUNLIGHT_TEST
   echo "healthy boot in the offset window must pass"
   exit 1
 fi
-# A new boot whose input init failed BEFORE the main loop must still fail:
-# the gamepad/virtualhid warnings appear immediately before 'Starting main loop'.
-cat > "${WORK_LOG_DIR}/input-failed.out.log" <<'LOG'
+# Gamepad warnings are NOT input failures. Sunshine logs
+# 'gamepads.virtualhid-not-available' during every boot's input init when no
+# virtual gamepad driver answers yet; Sunlight never uses gamepads, and
+# keyboard/mouse travel a different path. A boot that reaches the main loop
+# with only gamepad warnings MUST pass (2026-12-12 false failure on Mac Studio).
+cat > "${WORK_LOG_DIR}/gamepad-warnings.out.log" <<'LOG'
 [2026-12-12 10:43:31.299]: Warning: Gamepad auto is disabled due to gamepads.virtualhid-not-available
+[2026-12-12 10:43:31.299]: Warning: Gamepad x360 is disabled due to gamepads.virtualhid-not-available
 [2026-12-12 10:43:31.299]: Warning: No gamepad input is available
+[2026-12-12 10:43:31.471]: Error: Couldn't open [av1_videotoolbox]
+[2026-12-12 10:43:31.591]: Info: Found H.264 encoder: h264_videotoolbox [videotoolbox]
+[2026-12-12 10:43:31.642]: Info: Starting main loop
+LOG
+if ! SUNLIGHT_TEST_SUNSHINE_LOG="${WORK_LOG_DIR}/gamepad-warnings.out.log" \
+  bash install-sunshine.sh --wait-capture-ready-only "${WORK_LOG_DIR}/gamepad-warnings.out.log" 0; then
+  echo "gamepad-only warnings with a reached main loop must pass"
+  exit 1
+fi
+# A boot whose KEYBOARD/MOUSE input init genuinely failed before the main
+# loop must still fail: virtual HID keyboard/mouse creation failure is fatal.
+cat > "${WORK_LOG_DIR}/input-failed.out.log" <<'LOG'
+[2026-12-12 10:43:31.299]: Error: create libvirtualhid keyboard failed
 [2026-12-12 10:43:31.642]: Info: Starting main loop
 LOG
 if SUNLIGHT_TEST_SUNSHINE_LOG="${WORK_LOG_DIR}/input-failed.out.log" \
   bash install-sunshine.sh --wait-capture-ready-only "${WORK_LOG_DIR}/input-failed.out.log" 0; then
-  echo "input-init failure before the main loop must not pass as capture-ready"
+  echo "keyboard/mouse input-init failure before the main loop must not pass as capture-ready"
   exit 1
 fi
 # Capture failure in the new window must fail even if a main loop line exists later.

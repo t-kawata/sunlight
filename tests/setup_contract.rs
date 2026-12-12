@@ -152,8 +152,8 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "Privacy_Accessibility",
         "No screen capture permission",
         "Unable to find display or encoder",
-        "No gamepad input is available",
-        r"gamepads\.virtualhid-not-available",
+        "SUNSHINE_INPUT_FAILURE_PATTERN",
+        "create libvirtualhid (keyboard|mouse) failed",
         "wait_for_sunshine_capture_ready",
         "Sunshine capture is ready.",
         "Sunshine input is ready.",
@@ -182,6 +182,29 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         // The whole appended launchd log must never be rescanned for input
         // failures: earlier boots' warnings are permanent and would fail
         // every healthy restart (2026-12-12 false failure).
+        "check_sunshine_input_log \"${SUNSHINE_LOG}\"",
+        // Gamepad warnings are logged by every healthy boot and Sunlight
+        // never uses gamepads; treating them as input failures was the
+        // 2026-12-12 Mac Studio false failure. The failure pattern must
+        // therefore never contain these gamepad-only tokens.
+        "No gamepad input is available|gamepads",
+    ] {
+        assert!(
+            !script.contains("SUNSHINE_INPUT_FAILURE_PATTERN=")
+                || !script
+                    .split("SUNSHINE_INPUT_FAILURE_PATTERN=")
+                    .nth(1)
+                    .unwrap_or("")
+                    .contains("No gamepad input is available|gamepads"),
+            "input failure pattern must not contain gamepad warnings: {forbidden}"
+        );
+        continue;
+    }
+    for forbidden in [
+        "install-libvirtualhid.sh --check",
+        "sudo launchctl kickstart -k system/dev.lizardbyte.app.libvirtualhid",
+        "Start it with:",
+        "Restart it with:",
         "check_sunshine_input_log \"${SUNSHINE_LOG}\"",
     ] {
         assert!(
