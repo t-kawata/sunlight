@@ -173,18 +173,6 @@ fn send_input_roundtrip(
     controller.transport.send_key(key_a, KEY_ACTION_DOWN, 0);
     std::thread::sleep(E2E_INPUT_SETTLE);
     controller.transport.send_key(key_a, KEY_ACTION_UP, 0);
-    // The kana key is sent as Control+Space (the macOS input-source switch
-    // chord). The host system consumes that chord itself, so no Space key
-    // event reaches the target; sending the chord without error is the
-    // observable part this harness can prove.
-    let switch_events = japanese_input_switch_events(MACOS_JIS_KANA_KEYCODE)
-        .ok_or_else(|| "JIS kana keycode has no input switch".to_string())?;
-    for key_event in switch_events {
-        controller
-            .transport
-            .send_key(key_event.vk, key_event.action, key_event.modifiers);
-        std::thread::sleep(E2E_INPUT_SETTLE);
-    }
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -193,11 +181,32 @@ fn send_input_roundtrip(
             && log.contains("SCROLL")
             && log.contains("KEY_DOWN")
         {
-            return Ok(());
+            break;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err("e2e_target did not observe MOUSE_DOWN, SCROLL, and KEY_DOWN".to_string())
+    if let Ok(log) = std::fs::read_to_string(events_log) {
+        if !(log.contains("MOUSE_DOWN") && log.contains("SCROLL") && log.contains("KEY_DOWN")) {
+            return Err("e2e_target did not observe MOUSE_DOWN, SCROLL, and KEY_DOWN".to_string());
+        }
+    } else {
+        return Err("could not read the e2e_target event log".to_string());
+    }
+
+    // The kana key is sent as Control+Space (the macOS input-source switch
+    // chord). The host consumes that chord itself, so no Space key event
+    // reaches the target; the harness proves the switch by reading the host's
+    // input source before and after this run. Send it last so the input-source
+    // change cannot race the target observations above.
+    let switch_events = japanese_input_switch_events(MACOS_JIS_KANA_KEYCODE)
+        .ok_or_else(|| "JIS kana keycode has no input switch".to_string())?;
+    for key_event in switch_events {
+        controller
+            .transport
+            .send_key(key_event.vk, key_event.action, key_event.modifiers);
+        std::thread::sleep(E2E_INPUT_SETTLE);
+    }
+    Ok(())
 }
 
 pub async fn run_e2e_verify(

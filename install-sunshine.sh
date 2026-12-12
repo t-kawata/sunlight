@@ -209,6 +209,12 @@ ensure_japanese_input() {
   echo "==> Enabling Control+Space input-source switching (hotkey 60)"
   sudo -u "${target_user}" defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add 60 \
     '{enabled = 1; value = {parameters = (32, 49, 262144); type = standard;};}'
+  # The per-user input source agent reads the symbolic hotkeys at login and
+  # keeps the old binding otherwise, so a written-but-inactive hotkey left
+  # Control+Space dead on a real Mac Studio. Relaunching the agent makes the
+  # new binding take effect without a logout.
+  sudo -u "${target_user}" killall TextInputMenuAgent 2>/dev/null || true
+  sleep 1
 }
 
 write_sunshine_conf() {

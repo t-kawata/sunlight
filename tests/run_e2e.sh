@@ -113,6 +113,8 @@ fi
 echo "==> Building and launching the E2E target"
 /usr/bin/clang -fobjc-arc -framework Cocoa -framework CoreGraphics \
   tests/e2e_target.m -o "${WORK_DIR}/e2e_target"
+/usr/bin/clang -fobjc-arc -framework Carbon \
+  tests/input_source_probe.m -o "${WORK_DIR}/input_source_probe"
 EVENTS_LOG="${WORK_DIR}/e2e-events.log"
 "${WORK_DIR}/e2e_target" "${DISPLAY_ID}" "${EVENTS_LOG}" &
 TARGET_PID=$!
@@ -153,6 +155,9 @@ curl -sS -m 10 -k "http://127.0.0.1:47989/serverinfo" | grep -q '<root status_co
 }
 
 echo "==> Running the client E2E and proving same-controller restart"
+# Start from alphanumeric so the client's Control+Space chord can only end on
+# the Japanese source if Sunshine and the broker actually delivered it.
+"${WORK_DIR}/input_source_probe" ABC
 ./target/release/sunlight \
   --e2e-verify 127.0.0.1 \
   --e2e-admin-user testuser \
@@ -160,6 +165,13 @@ echo "==> Running the client E2E and proving same-controller restart"
   --e2e-events-log "${EVENTS_LOG}" \
   --e2e-restart-cmd "kill ${SUNSHINE_PID}; sleep 1; '${SUNSHINE_BIN}' '${SUNSHINE_CONF_DIR}/sunshine.conf' >> '${WORK_DIR}/sunshine2.out' 2>&1 & echo \$! > '${SUNSHINE_RESTART_PID_FILE}'" \
   --config-dir "${WORK_DIR}/client-cfg"
+
+FINAL_INPUT_SOURCE="$("${WORK_DIR}/input_source_probe")"
+echo "Host input source after the stream: ${FINAL_INPUT_SOURCE}"
+if [[ "${FINAL_INPUT_SOURCE}" != *Kotoeri* ]]; then
+  echo "FAIL: the kana chord did not switch the host input source" >&2
+  exit 1
+fi
 
 echo "============================================================"
 echo "REAL E2E VERIFICATION SUITE PASSED"

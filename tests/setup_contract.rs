@@ -163,6 +163,10 @@ fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
         "ensure_japanese_input",
         "com.apple.symbolichotkeys",
         "Kotoeri.RomajiTyping",
+        // Symbolic hotkey changes only take effect when the per-user input
+        // source agent reloads them; without this restart the Mac Studio
+        // keeps ignoring Control+Space even though the key was written.
+        "TextInputMenuAgent",
     ] {
         assert!(
             script.contains(required),
