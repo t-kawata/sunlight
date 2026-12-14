@@ -104,7 +104,9 @@ restores it, so Option+¥ types `\` and the `]` key still types `]`.
 Return to the Mac Studio terminal and press Enter at the pairing prompt. The
 installer syncs the paired state and completes.
 
-The client connects and opens a fullscreen stream window.
+The client connects and opens a stream window. The window is shown as a
+regular window; it does not enter fullscreen automatically. Use the green
+button in the title bar if you want fullscreen.
 
 ### If the Mac Studio is not discovered
 
@@ -151,7 +153,7 @@ Quick Start scripts.
    ```
 
 3. Use the arrow keys and Space to select each Mac Studio, then press Enter.
-   Each selected server opens in its own fullscreen stream window.
+   Each selected server opens in its own stream window.
 4. Operate the Mac Studio normally with the keyboard and mouse. A two-finger
    horizontal swipe is sent to the host as Command+[ (back) or Command+]
    (forward), so it navigates browser history even though the host never sees
@@ -361,8 +363,8 @@ cargo test --test e2e_contract -- --ignored
 
 - **Mac Studio:** Sunshine plus a checked-in CGVirtualDisplay helper.
 - **MacBook Pro:** `sunlight` discovers hosts with mDNS or a hosts JSON,
-  pairs through the five GameStream phases, and opens one native fullscreen
-  Space per selected host.
+  pairs through the five GameStream phases, and opens one stream window per
+  selected host.
 - **Occlusion:** a swiped-away Space stops `LiStopConnection`; returning starts
   a 500 ms retry loop.
 

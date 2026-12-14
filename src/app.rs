@@ -17,7 +17,7 @@ use crate::input::{
     kana_key_transitions, modifiers_to_limelight, mouse_button_to_limelight,
     normalize_cursor_position, resolve_key_to_win32_vk,
 };
-use crate::macos_window::{configure_stream_input, enter_native_macos_fullscreen};
+use crate::macos_window::{configure_stream_input, stream_window_attributes};
 use crate::render::{DecodeOutcome, VideoRenderer};
 use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
 use crate::transport::{LimelightTransport, StreamParams, StreamTransport};
@@ -472,17 +472,13 @@ impl ApplicationHandler for WorkerApp {
         if self.window.is_some() {
             return;
         }
-        let attributes =
-            Window::default_attributes().with_title(window_title(&self.label, &self.host_ip));
+        let attributes = stream_window_attributes(&window_title(&self.label, &self.host_ip));
         let Ok(window) = event_loop.create_window(attributes) else {
             event_loop.exit();
             return;
         };
         configure_stream_input(&window);
         let window = Rc::new(window);
-        if !enter_native_macos_fullscreen(&window) {
-            log::warn!("native fullscreen request failed");
-        }
         let Ok(context) = softbuffer::Context::new(window.clone()) else {
             event_loop.exit();
             return;

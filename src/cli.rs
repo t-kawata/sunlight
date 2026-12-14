@@ -37,7 +37,7 @@ pub struct Cli {
     #[arg(long, default_value_t = false, action = ArgAction::SetTrue)]
     pub verbose: bool,
 
-    /// Internal mode: spawn one native fullscreen Space worker for one host
+    /// Internal mode: spawn one window worker for one host
     #[arg(long, hide = true)]
     pub window_worker: bool,
 
@@ -106,10 +106,10 @@ pub fn worker_arguments(
 
 /// Path of the per-host executable link used to launch a worker.
 ///
-/// macOS derives the fullscreen Space name shown in Mission Control from the
-/// invoked executable name, not from the window title. Launching every worker
-/// through a link named after its host label therefore makes each Space show
-/// that label (for example `sh02`) instead of the shared binary name.
+/// macOS derives the process name shown in Mission Control from the invoked
+/// executable name, not from the window title. Launching every worker through
+/// a link named after its host label therefore makes each worker show that
+/// label (for example `sh02`) instead of the shared binary name.
 pub fn worker_link_path(link_dir: &Path, host: &DiscoveredHost) -> PathBuf {
     link_dir.join(&host.label)
 }
@@ -118,7 +118,7 @@ pub fn worker_link_path(link_dir: &Path, host: &DiscoveredHost) -> PathBuf {
 ///
 /// Returns the link paths in selection order. A failed link creation aborts
 /// the launch rather than silently falling back to the shared binary name,
-/// which would show the wrong Space name.
+/// which would show the wrong worker name.
 pub fn ensure_worker_links(
     executable: &Path,
     link_dir: &Path,
@@ -277,9 +277,9 @@ mod tests {
         assert_eq!(
             link_path.file_name().and_then(|name| name.to_str()),
             Some("sh02"),
-            "macOS derives the fullscreen Space name from the invoked \
-             executable name, so the worker must be launched through a link \
-             named after the host label"
+            "macOS derives the worker name from the invoked executable \
+             name, so the worker must be launched through a link named \
+             after the host label"
         );
         assert!(
             link_path.parent() == Some(link_dir),
