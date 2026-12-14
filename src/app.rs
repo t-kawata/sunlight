@@ -47,7 +47,7 @@ pub const IDR_REQUEST_MIN_INTERVAL: Duration = Duration::from_secs(1);
 /// quality it had when the last keyframe was encoded: VNC-style refinement
 /// never happens. A periodic IDR gives the rate controller a full frame to
 /// repaint, which is what makes a static desktop sharpen again.
-pub const IDR_REFRESH_INTERVAL: Duration = Duration::from_millis(800);
+pub const IDR_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Title shown on the stream window.
 ///
@@ -927,7 +927,7 @@ mod tests {
     fn c014_stream_settings_carry_the_idr_refresh_interval() {
         let settings = StreamSettings::new(30, 5, 1500);
         assert_eq!(settings.idr_refresh_ms, 1500);
-        assert_eq!(StreamSettings::default().idr_refresh_ms, 800);
+        assert_eq!(StreamSettings::default().idr_refresh_ms, 500);
     }
 
     // @verifies C014
@@ -940,7 +940,7 @@ mod tests {
             requests.on_streaming_tick(now),
             "the first streamed frame may request a refresh"
         );
-        assert!(!requests.on_streaming_tick(now + Duration::from_millis(700)));
+        assert!(!requests.on_streaming_tick(now + IDR_REFRESH_INTERVAL - Duration::from_millis(1)));
         assert!(requests.on_streaming_tick(now + IDR_REFRESH_INTERVAL));
         assert!(!requests.on_streaming_tick(now + IDR_REFRESH_INTERVAL + Duration::from_millis(1)));
     }
