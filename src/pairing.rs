@@ -14,8 +14,11 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::task::JoinHandle;
 
-use crate::identity::{ClientIdentity, IdentityError};
-use crate::sunshine_api::{ApiError, HostEndpoint, extract_xml_tag, parse_xml_root_status};
+use crate::identity::{ClientIdentity, IdentityError, PairedServerRecord};
+use crate::sunshine_api::{
+    ApiError, DEFAULT_TIMEOUT, HostEndpoint, PinnedCertificates, TlsTrust, extract_xml_tag,
+    fetch_server_info, parse_xml_root_status,
+};
 
 const PAIRING_ID_HEX_LENGTH: usize = 32;
 const PIN_RANGE_END: u32 = 10_000;
@@ -304,6 +307,7 @@ pub enum PinApprovalMode<'a> {
 /// Executes the five GameStream pairing phases. The headless PIN POST is spawned
 /// before phase 2 and joined only after phase 5, avoiding the Sunshine deadlock.
 pub async fn pair_with_host(
+    // [::TICKET::] PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-2 --for-spec --no-implementation-order`.
     api: Arc<dyn PairingApi>,
     endpoint: &HostEndpoint,
     identity: &mut ClientIdentity,
@@ -491,7 +495,21 @@ pub async fn pair_with_host(
         }
     }
 
-    identity.pin_server_certificate(&endpoint.ip, server_cert_pem.clone());
+    // The stable uniqueid is read over the certificate we just paired with, so
+    // the record can never be bound to a different server that happens to own
+    // the same address later.
+    let trust = TlsTrust::Pinned(PinnedCertificates::new([server_cert_pem.clone()]));
+    let info = fetch_server_info(endpoint, identity, &trust, DEFAULT_TIMEOUT).await?;
+    let hostname = info.hostname;
+    identity.pin_server(
+        info.uniqueid,
+        PairedServerRecord {
+            cert_pem: server_cert_pem.clone(),
+            hostname: hostname.clone(),
+            label: hostname,
+            last_address: Some(endpoint.ip.clone()),
+        },
+    );
     Ok(server_cert_pem)
 }
 

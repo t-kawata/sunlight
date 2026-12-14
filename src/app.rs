@@ -1,7 +1,11 @@
+use std::future::Future;
 use std::num::NonZeroU32;
+use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rand::RngExt;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use winit::application::ApplicationHandler;
@@ -10,6 +14,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use crate::discovery::resolve_service_addresses;
 use crate::identity::ClientIdentity;
 use crate::input::{
     GestureOutput, KEY_PRESS_ACTION, KEY_RELEASE_ACTION, MODIFIER_EXTENDED, TrackpadGestureRouter,
@@ -19,10 +24,16 @@ use crate::input::{
 };
 use crate::macos_window::{configure_stream_input, stream_window_attributes};
 use crate::render::{DecodeOutcome, VideoRenderer};
-use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
+use crate::sunshine_api::{
+    ApiError, HostEndpoint, PinnedCertificates, ServerInfo, SessionGeometry, TlsTrust,
+    probe_server_for, resume_or_launch_desktop,
+};
 use crate::transport::{LimelightTransport, StreamParams, StreamTransport};
 
-pub const RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
+pub const RECONNECT_BACKOFF_INITIAL: Duration = Duration::from_millis(250);
+pub const RECONNECT_BACKOFF_MAX: Duration = Duration::from_secs(10);
+pub const RECONNECT_JITTER_FRACTION: f64 = 0.2;
+pub const MDNS_SCAN_TIMEOUT: Duration = Duration::from_millis(800);
 pub const OSD_DURATION: Duration = Duration::from_millis(1500);
 pub const FRAME_TICK: Duration = Duration::from_millis(16);
 pub const HTTP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -60,14 +71,19 @@ pub fn window_title(label: &str, _host_ip: &str) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamSettings {
+    pub width: u32,
+    pub height: u32,
     pub fps: u32,
     pub bitrate_kbps: i32,
     pub idr_refresh_ms: u64,
 }
 
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
 impl StreamSettings {
     pub fn new(fps: u32, bitrate_mbps: u32, idr_refresh_ms: u64) -> Self {
         Self {
+            width: STREAM_WIDTH,
+            height: STREAM_HEIGHT,
             fps,
             bitrate_kbps: (bitrate_mbps * 1_000) as i32,
             idr_refresh_ms,
@@ -76,13 +92,133 @@ impl StreamSettings {
 }
 
 impl Default for StreamSettings {
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
     fn default() -> Self {
         Self {
+            width: STREAM_WIDTH,
+            height: STREAM_HEIGHT,
             fps: STREAM_FPS,
             bitrate_kbps: STREAM_BITRATE_KBPS,
             idr_refresh_ms: IDR_REFRESH_INTERVAL.as_millis() as u64,
         }
     }
+}
+
+/// Produces a value in `-1.0..=1.0` that scales the reconnect delay.
+///
+/// The trait exists so the backoff schedule is deterministic in tests while
+/// production uses fresh randomness on every attempt.
+pub trait Jitter: Send + Sync {
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn factor(&self) -> f64;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UniformJitter;
+
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+impl Jitter for UniformJitter {
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn factor(&self) -> f64 {
+        rand::rng().random_range(-1.0..=1.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FixedJitter(pub f64);
+
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+impl Jitter for FixedJitter {
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn factor(&self) -> f64 {
+        self.0.clamp(-1.0, 1.0)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ReconnectPolicy {
+    initial: Duration,
+    maximum: Duration,
+    jitter_fraction: f64,
+}
+
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+impl ReconnectPolicy {
+    pub fn new(initial: Duration, maximum: Duration, jitter_fraction: f64) -> Self {
+        Self {
+            initial,
+            maximum,
+            jitter_fraction: jitter_fraction.clamp(0.0, 1.0),
+        }
+    }
+
+    /// Delay before the next attempt after `consecutive_failures` failures.
+    /// The value doubles until `maximum` and is then scaled by the jitter.
+    pub fn delay(&self, consecutive_failures: u32, jitter: &dyn Jitter) -> Duration {
+        let exponent = consecutive_failures.min(16);
+        let base = self
+            .initial
+            .saturating_mul(1u32.checked_shl(exponent).unwrap_or(u32::MAX));
+        let capped = base.min(self.maximum);
+        let scale = 1.0 + self.jitter_fraction * jitter.factor();
+        let scaled = capped.as_secs_f64() * scale;
+        Duration::from_secs_f64(scaled.max(0.001)).min(self.maximum)
+    }
+}
+
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+impl Default for ReconnectPolicy {
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn default() -> Self {
+        Self::new(
+            RECONNECT_BACKOFF_INITIAL,
+            RECONNECT_BACKOFF_MAX,
+            RECONNECT_JITTER_FRACTION,
+        )
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ServerTarget {
+    pub uniqueid: String,
+    pub label: String,
+    pub last_address: Option<String>,
+}
+
+pub struct ResolveHint<'a> {
+    pub server_hostname: &'a str,
+    pub last_address: Option<&'a str>,
+}
+
+pub type ResolveFuture = Pin<Box<dyn Future<Output = Vec<HostEndpoint>> + Send + 'static>>;
+
+pub trait HostResolver: Send + Sync {
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn resolve(&self, hint: ResolveHint<'_>) -> ResolveFuture;
+}
+
+pub struct MdnsHostResolver;
+
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+impl HostResolver for MdnsHostResolver {
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn resolve(&self, hint: ResolveHint<'_>) -> ResolveFuture {
+        let hostname = hint.server_hostname.to_string();
+        let last_address = hint.last_address.map(ToString::to_string);
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || {
+                resolve_service_addresses(&hostname, last_address.as_deref(), MDNS_SCAN_TIMEOUT)
+            })
+            .await
+            .unwrap_or_default()
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedStream {
+    pub params: StreamParams,
+    pub address: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +230,7 @@ pub enum ConnectionState {
 }
 
 pub trait Clock {
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn now(&self) -> Instant;
 }
 
@@ -109,23 +245,52 @@ impl Clock for SystemClock {
     }
 }
 
-pub struct ConnectionController<T: StreamTransport, C: Clock> {
+pub struct ConnectionController<T: StreamTransport, C: Clock, J: Jitter = UniformJitter> {
     pub state: ConnectionState,
     pub transport: T,
     pub osd_until: Option<Instant>,
     pub attempts: u32,
+    /// Consecutive failed attempts; this is the backoff exponent and resets on
+    /// a successful stream start.
+    pub consecutive_failures: u32,
     clock: C,
+    policy: ReconnectPolicy,
+    jitter: J,
 }
 
-impl<T: StreamTransport, C: Clock> ConnectionController<T, C> {
+impl<T: StreamTransport, C: Clock> ConnectionController<T, C, UniformJitter> {
     pub fn new(transport: T, clock: C) -> Self {
+        Self::with_policy(transport, clock, ReconnectPolicy::default(), UniformJitter)
+    }
+}
+
+impl<T: StreamTransport, C: Clock, J: Jitter> ConnectionController<T, C, J> {
+    pub fn with_policy(transport: T, clock: C, policy: ReconnectPolicy, jitter: J) -> Self {
         Self {
             state: ConnectionState::IdleOccluded,
             transport,
             osd_until: None,
             attempts: 0,
+            consecutive_failures: 0,
             clock,
+            policy,
+            jitter,
         }
+    }
+
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn backoff_state(&self, now: Instant) -> ConnectionState {
+        let delay = self.policy.delay(self.consecutive_failures, &self.jitter);
+        ConnectionState::ReconnectBackoff {
+            next_attempt: now + delay,
+        }
+    }
+
+    /// Records one failed preparation or start attempt. The next delay grows
+    /// with the number of consecutive failures.
+    pub fn record_failure(&mut self, now: Instant) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.state = self.backoff_state(now);
     }
 
     pub fn on_occluded(&mut self, occluded: bool) {
@@ -134,12 +299,12 @@ impl<T: StreamTransport, C: Clock> ConnectionController<T, C> {
             self.transport.stop();
             self.state = ConnectionState::IdleOccluded;
             self.osd_until = None;
+            self.consecutive_failures = 0;
         } else {
             self.osd_until = Some(now + OSD_DURATION);
             if self.state == ConnectionState::IdleOccluded {
-                self.state = ConnectionState::ReconnectBackoff {
-                    next_attempt: now + RECONNECT_BACKOFF,
-                };
+                self.consecutive_failures = 0;
+                self.state = self.backoff_state(now);
             }
         }
     }
@@ -151,9 +316,8 @@ impl<T: StreamTransport, C: Clock> ConnectionController<T, C> {
             ConnectionState::Streaming => {
                 if !self.transport.is_connected() {
                     self.transport.stop();
-                    self.state = ConnectionState::ReconnectBackoff {
-                        next_attempt: now + RECONNECT_BACKOFF,
-                    };
+                    self.consecutive_failures = 0;
+                    self.state = self.backoff_state(now);
                 }
             }
             ConnectionState::ReconnectBackoff { next_attempt } => {
@@ -161,19 +325,18 @@ impl<T: StreamTransport, C: Clock> ConnectionController<T, C> {
                     return;
                 }
                 let Some(params) = params else {
-                    self.state = ConnectionState::ReconnectBackoff {
-                        next_attempt: now + RECONNECT_BACKOFF,
-                    };
+                    self.record_failure(now);
                     return;
                 };
                 self.attempts += 1;
                 match self.transport.start(params) {
-                    Ok(()) => self.state = ConnectionState::Streaming,
+                    Ok(()) => {
+                        self.consecutive_failures = 0;
+                        self.state = ConnectionState::Streaming;
+                    }
                     Err(error) => {
                         log::warn!("stream start failed: {error}");
-                        self.state = ConnectionState::ReconnectBackoff {
-                            next_attempt: now + RECONNECT_BACKOFF,
-                        };
+                        self.record_failure(now);
                     }
                 }
             }
@@ -190,54 +353,111 @@ impl<T: StreamTransport, C: Clock> ConnectionController<T, C> {
 }
 
 async fn build_stream_params(
-    host: String,
+    resolver: Arc<dyn HostResolver>,
     identity: ClientIdentity,
-    width: u32,
-    height: u32,
+    target: ServerTarget,
     settings: StreamSettings,
-) -> Result<StreamParams, String> {
-    let endpoint = HostEndpoint::new(host.clone());
-    let trust = match identity.pinned_server_certificate(&host) {
-        Ok(certificate) => TlsTrust::Pinned(certificate.to_string()),
-        Err(_) => TlsTrust::Bootstrap,
-    };
-    let info = fetch_server_info(&endpoint, &identity, &trust, HTTP_TIMEOUT)
-        .await
-        .map_err(|error| error.to_string())?;
-    if !info.paired {
-        return Err("host reports PairStatus=0".to_string());
+) -> Result<ResolvedStream, String> {
+    let record = identity
+        .pinned_server(&target.uniqueid)
+        .map_err(|error| error.to_string())?
+        .clone();
+    let trust = TlsTrust::Pinned(PinnedCertificates::new([record.cert_pem.clone()]));
+    let candidates = resolver
+        .resolve(ResolveHint {
+            server_hostname: &record.hostname,
+            last_address: target.last_address.as_deref(),
+        })
+        .await;
+    if candidates.is_empty() {
+        return Err(format!(
+            "no address found for {} ({})",
+            target.label, target.uniqueid
+        ));
     }
-    let launch = launch_or_resume_desktop(
+
+    let identity_for_probe = identity.clone();
+    let trust_for_probe = trust.clone();
+    let uniqueid = target.uniqueid.clone();
+    let (endpoint, info) = select_server(candidates, &target, move |candidate| {
+        let identity = identity_for_probe.clone();
+        let trust = trust_for_probe.clone();
+        let uniqueid = uniqueid.clone();
+        Box::pin(async move {
+            probe_server_for(&candidate, &identity, &trust, HTTP_TIMEOUT, Some(&uniqueid)).await
+        })
+    })
+    .await?;
+
+    let launch = resume_or_launch_desktop(
         &endpoint,
         &identity,
         &trust,
-        width,
-        height,
-        settings.fps,
+        SessionGeometry {
+            width: settings.width,
+            height: settings.height,
+            fps: settings.fps,
+        },
         info.current_game,
     )
     .await
     .map_err(|error| error.to_string())?;
-    Ok(StreamParams {
-        host_ip: host,
-        app_version: info.app_version,
-        gfe_version: info.gfe_version,
-        rtsp_session_url: launch.rtsp_session_url,
-        server_codec_mode_support: info.server_codec_mode_support as i32,
-        width: width as i32,
-        height: height as i32,
-        fps: settings.fps as i32,
-        bitrate_kbps: settings.bitrate_kbps,
-        rikey: launch.rikey,
-        rikey_id: launch.rikey_id as i32,
+    Ok(ResolvedStream {
+        address: endpoint.ip.clone(),
+        params: StreamParams {
+            host_ip: endpoint.ip,
+            app_version: info.app_version,
+            gfe_version: info.gfe_version,
+            rtsp_session_url: launch.rtsp_session_url,
+            server_codec_mode_support: info.server_codec_mode_support as i32,
+            width: settings.width as i32,
+            height: settings.height as i32,
+            fps: settings.fps as i32,
+            bitrate_kbps: settings.bitrate_kbps,
+            rikey: launch.rikey,
+            rikey_id: launch.rikey_id as i32,
+        },
     })
 }
 
-// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+type ProbeFuture = Pin<Box<dyn Future<Output = Result<ServerInfo, ApiError>> + Send>>;
+
+/// Picks the first candidate that presents the expected uniqueid. A
+/// certificate mismatch is remembered separately from an unreachable address,
+/// so the final error tells the user whether to re-pair or retry.
+async fn select_server(
+    candidates: Vec<HostEndpoint>,
+    target: &ServerTarget,
+    probe: impl Fn(HostEndpoint) -> ProbeFuture,
+) -> Result<(HostEndpoint, ServerInfo), String> {
+    let mut certificate_error = None;
+    let mut last_error = None;
+    for candidate in candidates {
+        match probe(candidate.clone()).await {
+            Ok(info) if info.paired => return Ok((candidate, info)),
+            Ok(_) => {
+                last_error = Some(format!("{} reports PairStatus=0", candidate.ip));
+            }
+            Err(error @ ApiError::CertificateChanged { .. }) => {
+                certificate_error = Some(error.to_string());
+            }
+            Err(error) => {
+                last_error = Some(error.to_string());
+            }
+        }
+    }
+
+    Err(certificate_error
+        .or(last_error)
+        .unwrap_or_else(|| format!("no reachable address for {}", target.uniqueid)))
+}
+
+// [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
 struct WorkerApp {
     runtime: Handle,
-    host_ip: String,
-    label: String,
+    server: ServerTarget,
+    resolver: Arc<dyn HostResolver>,
     identity: ClientIdentity,
     window: Option<Rc<Window>>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
@@ -245,11 +465,9 @@ struct WorkerApp {
     controller: ConnectionController<LimelightTransport, SystemClock>,
     modifiers: ModifiersState,
     gestures: TrackpadGestureRouter,
-    stream_width: u32,
-    stream_height: u32,
     stream_settings: StreamSettings,
-    params_tx: UnboundedSender<Result<StreamParams, String>>,
-    params_rx: UnboundedReceiver<Result<StreamParams, String>>,
+    params_tx: UnboundedSender<Result<ResolvedStream, String>>,
+    params_rx: UnboundedReceiver<Result<ResolvedStream, String>>,
     fetch_pending: bool,
     idr_requests: IdrRequests,
 }
@@ -342,13 +560,13 @@ pub fn decode_available_frames<T: StreamTransport>(
     DecodeBatch { decoded, outcome }
 }
 
-// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+// [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
 impl WorkerApp {
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn new(
         runtime: Handle,
-        host_ip: String,
-        label: String,
+        server: ServerTarget,
+        resolver: Arc<dyn HostResolver>,
         identity: ClientIdentity,
         stream_settings: StreamSettings,
     ) -> Result<Self, String> {
@@ -359,8 +577,8 @@ impl WorkerApp {
         );
         Ok(Self {
             runtime,
-            host_ip,
-            label,
+            server,
+            resolver,
             identity,
             window: None,
             surface: None,
@@ -368,8 +586,6 @@ impl WorkerApp {
             controller: ConnectionController::new(LimelightTransport::new(), SystemClock),
             modifiers: ModifiersState::empty(),
             gestures: TrackpadGestureRouter::new(),
-            stream_width: STREAM_WIDTH,
-            stream_height: STREAM_HEIGHT,
             stream_settings,
             params_tx,
             params_rx,
@@ -378,7 +594,7 @@ impl WorkerApp {
         })
     }
 
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn request_params(&mut self, now: Instant) {
         if self.fetch_pending {
             return;
@@ -391,33 +607,59 @@ impl WorkerApp {
         }
         self.fetch_pending = true;
         let runtime = self.runtime.clone();
-        let host = self.host_ip.clone();
+        let resolver = self.resolver.clone();
         let identity = self.identity.clone();
+        let server = self.server.clone();
         let sender = self.params_tx.clone();
-        let width = self.stream_width;
-        let height = self.stream_height;
         let settings = self.stream_settings;
         runtime.spawn(async move {
-            let result = build_stream_params(host, identity, width, height, settings).await;
+            let result = build_stream_params(resolver, identity, server, settings).await;
             let _ = sender.send(result);
         });
     }
 
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn drain_params(&mut self, now: Instant) {
         while let Ok(result) = self.params_rx.try_recv() {
             self.fetch_pending = false;
             match result {
-                Ok(params) => self.controller.tick(now, Some(&params)),
+                Ok(stream) => {
+                    self.server.last_address = Some(stream.address);
+                    self.controller.tick(now, Some(&stream.params));
+                }
                 Err(error) => {
                     log::warn!("reconnect preparation failed: {error}");
-                    self.controller.tick(now, None);
+                    self.controller.record_failure(now);
                 }
             }
         }
     }
 
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn reconnect_osd_label(&self, now: Instant) -> Option<String> {
+        if matches!(
+            self.controller.state,
+            ConnectionState::ReconnectBackoff { .. }
+        ) {
+            return Some(format!(
+                "reconnecting {} ({})",
+                self.server.label,
+                self.server.last_address.as_deref().unwrap_or("searching")
+            ));
+        }
+        self.controller
+            .osd_until
+            .filter(|until| now < *until)
+            .map(|_| {
+                format!(
+                    "{} | {}",
+                    self.server.label,
+                    self.server.last_address.as_deref().unwrap_or("")
+                )
+            })
+    }
+
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn handle_redraw(&mut self, now: Instant) {
         let batch = decode_available_frames(&self.controller.transport, &mut self.renderer);
         if batch.decoded > 0 {
@@ -435,11 +677,7 @@ impl WorkerApp {
         {
             self.controller.transport.request_idr();
         }
-        let osd_label = self
-            .controller
-            .osd_until
-            .filter(|until| now < *until)
-            .map(|_| format!("{} | {}", self.label, self.host_ip));
+        let osd_label = self.reconnect_osd_label(now);
 
         if let (Some(window), Some(surface)) = (&self.window, &mut self.surface) {
             let size = window.inner_size();
@@ -467,12 +705,12 @@ impl WorkerApp {
 
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
 impl ApplicationHandler for WorkerApp {
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
-        let attributes = stream_window_attributes(&window_title(&self.label, &self.host_ip));
+        let attributes = stream_window_attributes(&window_title(&self.server.label, ""));
         let Ok(window) = event_loop.create_window(attributes) else {
             event_loop.exit();
             return;
@@ -493,7 +731,7 @@ impl ApplicationHandler for WorkerApp {
         self.request_params(Instant::now());
     }
 
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let now = Instant::now();
         match event {
@@ -518,14 +756,14 @@ impl ApplicationHandler for WorkerApp {
                         position.y,
                         size.width,
                         size.height,
-                        self.stream_width,
-                        self.stream_height,
+                        self.stream_settings.width,
+                        self.stream_settings.height,
                     );
                     self.controller.transport.send_mouse_position(
                         x,
                         y,
-                        self.stream_width as i16,
-                        self.stream_height as i16,
+                        self.stream_settings.width as i16,
+                        self.stream_settings.height as i16,
                     );
                 }
             }
@@ -633,17 +871,28 @@ impl ApplicationHandler for WorkerApp {
     }
 }
 
+pub struct WorkerLaunch {
+    pub server_uniqueid: String,
+    pub label: String,
+    pub address_hint: Option<String>,
+    pub settings: StreamSettings,
+    pub verbose: bool,
+}
+
 pub fn run_window_worker(
     runtime: Handle,
-    host_ip: String,
-    label: String,
     identity: ClientIdentity,
-    stream_settings: StreamSettings,
-    verbose: bool,
+    launch: WorkerLaunch,
 ) -> Result<(), String> {
-    crate::telemetry::init_with_verbose(verbose);
+    crate::telemetry::init_with_verbose(launch.verbose);
     let event_loop = EventLoop::new().map_err(|error| format!("EventLoop init: {error}"))?;
-    let mut app = WorkerApp::new(runtime, host_ip, label, identity, stream_settings)?;
+    let server = ServerTarget {
+        uniqueid: launch.server_uniqueid,
+        label: launch.label,
+        last_address: launch.address_hint,
+    };
+    let resolver: Arc<dyn HostResolver> = Arc::new(MdnsHostResolver);
+    let mut app = WorkerApp::new(runtime, server, resolver, identity, launch.settings)?;
     event_loop
         .run_app(&mut app)
         .map_err(|error| format!("EventLoop run: {error}"))
@@ -776,19 +1025,24 @@ mod tests {
 
     // @verifies C014
     #[test]
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
-    fn c014_occlusion_stops_and_retries_at_500ms() {
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
+    fn c014_occlusion_stops_transport_and_schedules_first_retry() {
         let clock = FakeClock::at(Instant::now());
-        let mut controller = ConnectionController::new(FakeTransport::default(), clock.clone());
+        let mut controller = ConnectionController::with_policy(
+            FakeTransport::default(),
+            clock.clone(),
+            ReconnectPolicy::default(),
+            FixedJitter(0.0),
+        );
         controller.on_occluded(true);
         assert_eq!(controller.state, ConnectionState::IdleOccluded);
         assert_eq!(controller.transport.stop_count, 1);
 
         controller.on_occluded(false);
         let start = clock.now();
-        controller.tick(start + Duration::from_millis(499), None);
+        controller.tick(start + Duration::from_millis(249), None);
         assert_eq!(controller.attempts, 0);
-        controller.tick(start + Duration::from_millis(500), Some(&params()));
+        controller.tick(start + Duration::from_millis(250), Some(&params()));
         assert_eq!(controller.attempts, 1);
         assert_eq!(controller.state, ConnectionState::Streaming);
         assert_eq!(controller.transport.rx_bytes(), 0);
@@ -796,13 +1050,18 @@ mod tests {
 
     // @verifies C014
     #[test]
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn c014_unexpected_drop_enters_backoff_and_recovers() {
         let clock = FakeClock::at(Instant::now());
-        let mut controller = ConnectionController::new(FakeTransport::default(), clock.clone());
+        let mut controller = ConnectionController::with_policy(
+            FakeTransport::default(),
+            clock.clone(),
+            ReconnectPolicy::default(),
+            FixedJitter(0.0),
+        );
         controller.on_occluded(false);
         let start = clock.now();
-        controller.tick(start + Duration::from_millis(500), Some(&params()));
+        controller.tick(start + Duration::from_millis(250), Some(&params()));
         assert_eq!(controller.state, ConnectionState::Streaming);
         controller.transport.connected = false;
         let drop_time = start + Duration::from_millis(600);
@@ -811,9 +1070,139 @@ mod tests {
             controller.state,
             ConnectionState::ReconnectBackoff { .. }
         ));
-        controller.tick(drop_time + Duration::from_millis(500), Some(&params()));
+        controller.tick(drop_time + Duration::from_millis(250), Some(&params()));
         assert_eq!(controller.state, ConnectionState::Streaming);
         assert_eq!(controller.transport.start_count, 2);
+    }
+
+    // @verifies C023
+    #[test]
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn c023_reconnect_policy_is_exponential_bounded_and_resettable() {
+        let policy = ReconnectPolicy::new(Duration::from_millis(250), Duration::from_secs(10), 0.2);
+        let delays: Vec<Duration> = (0..8)
+            .map(|failure| policy.delay(failure, &FixedJitter(0.0)))
+            .collect();
+        assert_eq!(
+            delays,
+            vec![
+                Duration::from_millis(250),
+                Duration::from_millis(500),
+                Duration::from_millis(1_000),
+                Duration::from_millis(2_000),
+                Duration::from_millis(4_000),
+                Duration::from_millis(8_000),
+                Duration::from_secs(10),
+                Duration::from_secs(10),
+            ]
+        );
+        assert_eq!(
+            policy.delay(3, &FixedJitter(-1.0)),
+            Duration::from_millis(1_600)
+        );
+        assert_eq!(
+            policy.delay(3, &FixedJitter(1.0)),
+            Duration::from_millis(2_400)
+        );
+    }
+
+    // @verifies C023
+    #[test]
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn c023_failed_preparation_grows_the_next_delay() {
+        let clock = FakeClock::at(Instant::now());
+        let policy = ReconnectPolicy::new(Duration::from_millis(250), Duration::from_secs(10), 0.0);
+        let mut controller = ConnectionController::with_policy(
+            FakeTransport::default(),
+            clock.clone(),
+            policy,
+            FixedJitter(0.0),
+        );
+        controller.on_occluded(false);
+        let start = clock.now();
+        controller.tick(start + Duration::from_millis(249), None);
+        assert_eq!(controller.consecutive_failures, 0);
+        controller.tick(start + Duration::from_millis(250), None);
+        assert_eq!(controller.consecutive_failures, 1);
+        assert_eq!(
+            controller.next_wake_deadline(),
+            Some(start + Duration::from_millis(750))
+        );
+        controller.tick(start + Duration::from_millis(750), None);
+        assert_eq!(controller.consecutive_failures, 2);
+        assert_eq!(
+            controller.next_wake_deadline(),
+            Some(start + Duration::from_millis(1_750))
+        );
+    }
+
+    // @verifies C021
+    #[tokio::test]
+    async fn c021_selects_the_same_uniqueid_at_a_new_address() -> Result<(), String> {
+        let target = ServerTarget {
+            uniqueid: "server-1".to_string(),
+            label: "sh03".to_string(),
+            last_address: Some("192.168.0.7".to_string()),
+        };
+        let candidates = vec![
+            HostEndpoint::new("192.168.0.7"),
+            HostEndpoint::new("192.168.0.11"),
+        ];
+        let Ok((endpoint, info)) = select_server(candidates, &target, |candidate| {
+            let ip = candidate.ip;
+            Box::pin(async move {
+                if ip == "192.168.0.7" {
+                    Err(ApiError::CertificateChanged {
+                        uniqueid: "server-1".to_string(),
+                        expected_sha256: vec!["aa".to_string()],
+                        observed_sha256: None,
+                    })
+                } else {
+                    Ok(ServerInfo {
+                        hostname: "sh03".to_string(),
+                        uniqueid: "server-1".to_string(),
+                        paired: true,
+                        app_version: "7.1.431.-1".to_string(),
+                        gfe_version: "3.23.0.74".to_string(),
+                        current_game: 0,
+                        server_codec_mode_support: 0x0100,
+                        https_port: 47_984,
+                        http_port: 47_989,
+                    })
+                }
+            })
+        })
+        .await
+        else {
+            return Err("the moved server must be selected".to_string());
+        };
+        assert_eq!(endpoint.ip, "192.168.0.11");
+        assert_eq!(info.uniqueid, "server-1");
+        assert!(info.paired);
+        Ok(())
+    }
+
+    // @verifies C021
+    #[tokio::test]
+    async fn c021_reports_certificate_change_when_no_candidate_matches() {
+        let target = ServerTarget {
+            uniqueid: "server-1".to_string(),
+            label: "sh03".to_string(),
+            last_address: Some("192.168.0.7".to_string()),
+        };
+        let candidates = vec![HostEndpoint::new("192.168.0.7")];
+        let error = select_server(candidates, &target, |_| {
+            Box::pin(async {
+                Err(ApiError::CertificateChanged {
+                    uniqueid: "server-1".to_string(),
+                    expected_sha256: vec!["aa".to_string()],
+                    observed_sha256: None,
+                })
+            })
+        })
+        .await
+        .expect_err("a changed certificate must be reported");
+        assert!(error.contains("certificate changed"));
     }
 
     // @verifies C014

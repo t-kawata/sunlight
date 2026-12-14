@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
+use std::net::Ipv4Addr;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -10,12 +11,14 @@ use mdns_sd::{ServiceDaemon, ServiceEvent};
 use serde::Deserialize;
 
 use crate::identity::ClientIdentity;
-use crate::sunshine_api::{HostEndpoint, ServerInfo, TlsTrust, fetch_server_info};
+use crate::sunshine_api::{
+    HostEndpoint, PinnedCertificates, ServerInfo, TlsTrust, fetch_server_info, probe_server,
+};
 
 pub type ProbeFuture = Pin<Box<dyn Future<Output = Result<ServerInfo, String>> + Send + 'static>>;
 
 pub trait HostProbe: Send + Sync {
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn probe(&self, endpoint: HostEndpoint) -> ProbeFuture;
 }
 
@@ -56,7 +59,88 @@ pub struct DiscoveredHost {
     pub ip: String,
     pub label: String,
     pub server_hostname: String,
+    /// Stable Sunshine identity; an address change must not change this value.
+    pub uniqueid: String,
     pub paired: bool,
+}
+
+/// One resolved `_nvstream._tcp` service.
+///
+/// The instance and target host survive parsing so a moved server can be
+/// re-resolved after DHCP changes its address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceName {
+    pub instance: String,
+    pub target_host: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedService {
+    pub instance: String,
+    pub target_host: String,
+    pub addresses: Vec<Ipv4Addr>,
+    pub port: u16,
+    pub txt: BTreeMap<String, String>,
+}
+
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+impl ResolvedService {
+    pub fn new(
+        name: ServiceName,
+        port: u16,
+        addresses: Vec<Ipv4Addr>,
+        txt: BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            instance: name.instance,
+            target_host: name.target_host,
+            addresses,
+            port,
+            txt,
+        }
+    }
+
+    pub fn endpoints(&self) -> Vec<HostEndpoint> {
+        self.addresses
+            .iter()
+            .map(|address| HostEndpoint::new(address.to_string()))
+            .collect()
+    }
+
+    pub fn matches_hostname(&self, hostname: &str) -> bool {
+        let hostname = hostname.trim().to_lowercase();
+        if hostname.is_empty() {
+            return false;
+        }
+        self.instance.to_lowercase().contains(&hostname)
+            || self.target_host.to_lowercase().contains(&hostname)
+    }
+
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn from_service_info(info: &mdns_sd::ResolvedService) -> Option<Self> {
+        let fullname = info.get_fullname();
+        let instance = fullname
+            .split("._nvstream._tcp")
+            .next()
+            .unwrap_or(fullname)
+            .to_string();
+        let addresses: Vec<Ipv4Addr> = info.get_addresses_v4().into_iter().collect();
+        if addresses.is_empty() {
+            return None;
+        }
+        let txt = info
+            .get_properties()
+            .iter()
+            .map(|property| (property.key().to_string(), property.val_str().to_string()))
+            .collect();
+        Some(Self {
+            instance,
+            target_host: info.get_hostname().to_string(),
+            addresses,
+            port: info.get_port(),
+            txt,
+        })
+    }
 }
 
 // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
@@ -122,14 +206,14 @@ pub fn merge_candidates(
     merged
 }
 
-pub fn scan_mdns_sunshine(duration: Duration) -> Vec<String> {
-    let mut addresses = Vec::new();
+pub fn scan_mdns_services(duration: Duration) -> Vec<ResolvedService> {
+    let mut services = Vec::new();
     let Ok(daemon) = ServiceDaemon::new() else {
-        return addresses;
+        return services;
     };
     let Ok(receiver) = daemon.browse("_nvstream._tcp.local.") else {
         let _ = daemon.shutdown();
-        return addresses;
+        return services;
     };
 
     let deadline = Instant::now() + duration;
@@ -137,14 +221,132 @@ pub fn scan_mdns_sunshine(duration: Duration) -> Vec<String> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         match receiver.recv_timeout(remaining.min(Duration::from_millis(100))) {
             Ok(ServiceEvent::ServiceResolved(info)) => {
-                addresses.extend(info.get_addresses_v4().iter().map(ToString::to_string));
+                if let Some(service) = ResolvedService::from_service_info(&info) {
+                    services.push(service);
+                }
             }
             Ok(_) => {}
             Err(_) => {}
         }
     }
     let _ = daemon.shutdown();
-    addresses
+    services
+}
+
+pub fn scan_mdns_sunshine(duration: Duration) -> Vec<String> {
+    scan_mdns_services(duration)
+        .into_iter()
+        .flat_map(|service| {
+            service
+                .addresses
+                .into_iter()
+                .map(|address| address.to_string())
+        })
+        .collect()
+}
+
+/// Returns the last successful address first, then every address of the
+/// matching mDNS service. When no service matches the hostname, all resolved
+/// services are candidates so a renamed instance cannot strand the worker.
+pub fn resolve_service_addresses(
+    hostname: &str,
+    last_address: Option<&str>,
+    duration: Duration,
+) -> Vec<HostEndpoint> {
+    let services = scan_mdns_services(duration);
+    let matching: Vec<&ResolvedService> = services
+        .iter()
+        .filter(|service| service.matches_hostname(hostname))
+        .collect();
+    let candidates: Vec<&ResolvedService> = if matching.is_empty() {
+        services.iter().collect()
+    } else {
+        matching
+    };
+
+    let mut endpoints: Vec<HostEndpoint> = Vec::new();
+    if let Some(last_address) = last_address {
+        endpoints.push(HostEndpoint::new(last_address));
+    }
+    for service in candidates {
+        for endpoint in service.endpoints() {
+            if !endpoints.iter().any(|existing| existing.ip == endpoint.ip) {
+                endpoints.push(endpoint);
+            }
+        }
+    }
+    endpoints
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationOutcome {
+    pub address: String,
+    pub uniqueid: String,
+    pub migrated: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MigrationReport {
+    pub outcomes: Vec<MigrationOutcome>,
+    pub migrated_any: bool,
+}
+
+/// Moves legacy address-keyed pins to their stable `uniqueid` once the caller
+/// has discovered the current address of each paired host.
+///
+/// The legacy certificate itself is used as the TLS trust anchor, so a host
+/// whose certificate changed cannot be silently re-bound. Only a successful
+/// pinned handshake that reports the discovered `uniqueid` migrates a pin.
+pub async fn migrate_legacy_pins(
+    identity: &mut ClientIdentity,
+    hosts: &[DiscoveredHost],
+    timeout: Duration,
+) -> MigrationReport {
+    let mut report = MigrationReport::default();
+    for host in hosts {
+        if identity.pinned_server(&host.uniqueid).is_ok() {
+            continue;
+        }
+        let legacy_pins: Vec<(String, String)> = identity
+            .legacy_pins()
+            .map(|(address, certificate)| (address.to_string(), certificate.to_string()))
+            .collect();
+        for (address, certificate) in legacy_pins {
+            if address != host.ip {
+                continue;
+            }
+            let endpoint = HostEndpoint::new(host.ip.clone());
+            let trust = TlsTrust::Pinned(PinnedCertificates::new([certificate.clone()]));
+            match probe_server(&endpoint, identity, &trust, timeout).await {
+                Ok(info) if info.uniqueid == host.uniqueid => {
+                    let migrated = identity
+                        .migrate_legacy_pin(crate::identity::LegacyPinMigration {
+                            legacy_address: &address,
+                            current_address: &host.ip,
+                            observed_cert_pem: &certificate,
+                            uniqueid: &info.uniqueid,
+                            hostname: &info.hostname,
+                            label: &host.label,
+                        })
+                        .unwrap_or_else(|error| {
+                            log::warn!("legacy pin migration failed for {address}: {error}");
+                            false
+                        });
+                    report.migrated_any |= migrated;
+                    report.outcomes.push(MigrationOutcome {
+                        address,
+                        uniqueid: info.uniqueid,
+                        migrated,
+                    });
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    log::debug!("legacy pin did not match {address}: {error}");
+                }
+            }
+        }
+    }
+    report
 }
 
 pub fn load_explicit_hosts(path: &Path) -> Result<Vec<ExplicitHost>, String> {
@@ -172,6 +374,7 @@ pub async fn probe_candidates_with(
                 ip,
                 label,
                 server_hostname: info.hostname,
+                uniqueid: info.uniqueid,
                 paired: info.paired,
             })
         }));
@@ -183,8 +386,32 @@ pub async fn probe_candidates_with(
             online.push(host);
         }
     }
+    let mut by_identity: BTreeMap<String, DiscoveredHost> = BTreeMap::new();
+    for host in online {
+        let key = if host.uniqueid.is_empty() {
+            host.ip.clone()
+        } else {
+            host.uniqueid.clone()
+        };
+        by_identity.entry(key).or_insert(host);
+    }
+    let mut online: Vec<DiscoveredHost> = by_identity.into_values().collect();
     online.sort_by(|left, right| left.label.cmp(&right.label).then(left.ip.cmp(&right.ip)));
     online
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbedHost {
+    pub uniqueid: String,
+    pub endpoint: HostEndpoint,
+}
+
+pub fn dedupe_by_uniqueid(probed: Vec<ProbedHost>) -> BTreeMap<String, ProbedHost> {
+    let mut deduplicated = BTreeMap::new();
+    for host in probed {
+        deduplicated.entry(host.uniqueid.clone()).or_insert(host);
+    }
+    deduplicated
 }
 
 pub async fn discover_online_hosts(
@@ -235,21 +462,24 @@ mod tests {
     // @verifies C008
     #[tokio::test]
     async fn c008_production_probe_returns_only_online_hosts() {
-        // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+        // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
         struct FakeProbe;
         // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
         impl HostProbe for FakeProbe {
-            // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+            // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
             fn probe(&self, endpoint: HostEndpoint) -> ProbeFuture {
                 Box::pin(async move {
                     if endpoint.ip == "10.0.0.2" {
                         Ok(ServerInfo {
                             hostname: "studio".to_string(),
+                            uniqueid: "studio-uniqueid".to_string(),
                             paired: true,
                             app_version: "7.1.431.-1".to_string(),
                             gfe_version: "3.23.0.74".to_string(),
                             current_game: 0,
                             server_codec_mode_support: 0x0100,
+                            https_port: crate::sunshine_api::DEFAULT_HTTPS_PORT,
+                            http_port: crate::sunshine_api::DEFAULT_HTTP_PORT,
                         })
                     } else {
                         Err("offline".to_string())
@@ -267,5 +497,55 @@ mod tests {
         assert_eq!(hosts.len(), 1);
         assert_eq!(hosts[0].label, "studio");
         assert!(hosts[0].paired);
+        assert_eq!(hosts[0].uniqueid, "studio-uniqueid");
+    }
+
+    // @verifies C024
+    #[test]
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn c024_resolved_service_keeps_instance_target_and_addresses() {
+        let service = ResolvedService::new(
+            ServiceName {
+                instance: "sh03のMac Studio".to_string(),
+                target_host: "sh03noMac-Studio.local.".to_string(),
+            },
+            47_989,
+            vec![
+                Ipv4Addr::new(192, 168, 0, 7),
+                Ipv4Addr::new(192, 168, 0, 11),
+            ],
+            BTreeMap::new(),
+        );
+        assert_eq!(service.instance, "sh03のMac Studio");
+        assert_eq!(service.target_host, "sh03noMac-Studio.local.");
+        assert_eq!(service.addresses.len(), 2);
+        assert_eq!(service.port, 47_989);
+        assert!(service.matches_hostname("sh03"));
+        assert!(!service.matches_hostname("sh02"));
+        let endpoints = service.endpoints();
+        assert_eq!(endpoints[0].ip, "192.168.0.7");
+        assert_eq!(endpoints[1].ip, "192.168.0.11");
+    }
+
+    // @verifies C024
+    #[test]
+    // [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+    fn c024_probed_hosts_are_deduplicated_by_uniqueid() {
+        let deduplicated = dedupe_by_uniqueid(vec![
+            ProbedHost {
+                uniqueid: "server-1".to_string(),
+                endpoint: HostEndpoint::new("192.168.0.7"),
+            },
+            ProbedHost {
+                uniqueid: "server-1".to_string(),
+                endpoint: HostEndpoint::new("192.168.0.11"),
+            },
+            ProbedHost {
+                uniqueid: "server-2".to_string(),
+                endpoint: HostEndpoint::new("192.168.0.10"),
+            },
+        ]);
+        assert_eq!(deduplicated.len(), 2);
+        assert_eq!(deduplicated["server-1"].endpoint.ip, "192.168.0.7");
     }
 }

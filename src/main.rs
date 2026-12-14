@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use clap::Parser;
 use inquire::MultiSelect;
-use sunlight_client::cli::{Cli, build_worker_command};
-use sunlight_client::discovery::{DiscoveredHost, discover_online_hosts};
+use sunlight_client::cli::{Cli, WorkerSettings, build_worker_command};
+use sunlight_client::discovery::{DiscoveredHost, discover_online_hosts, migrate_legacy_pins};
 use sunlight_client::e2e::run_e2e_verify;
 use sunlight_client::identity::ClientIdentity;
 use sunlight_client::pairing::{HttpPairingApi, PinApprovalMode, generate_pin, pair_with_host};
@@ -21,7 +21,7 @@ fn main() {
     }
 }
 
-// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+// [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
 fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let config_dir = cli
@@ -38,33 +38,36 @@ fn run() -> Result<(), String> {
             .e2e_events_log
             .as_deref()
             .ok_or_else(|| "--e2e-events-log is required with --e2e-verify".to_string())?;
-        return runtime.block_on(run_e2e_verify(
+        return runtime.block_on(run_e2e_verify(sunlight_client::e2e::E2eConfig {
             ip,
-            &cli.e2e_admin_user,
-            &cli.e2e_admin_pass,
-            events_log,
-            &config_dir,
-            cli.e2e_restart_cmd.as_deref(),
-        ));
+            admin_user: &cli.e2e_admin_user,
+            admin_pass: &cli.e2e_admin_pass,
+            events_log_path: events_log,
+            config_dir: &config_dir,
+            restart_cmd: cli.e2e_restart_cmd.as_deref(),
+        }));
     }
 
     let mut identity = ClientIdentity::load_or_create(&config_dir)
         .map_err(|error| format!("failed to load client identity: {error}"))?;
 
     if cli.window_worker {
-        let ip = cli
-            .ip
-            .ok_or_else(|| "--ip is required with --window-worker".to_string())?;
-        let name = cli.name.unwrap_or_else(|| ip.clone());
+        let server = cli
+            .server
+            .ok_or_else(|| "--server is required with --window-worker".to_string())?;
+        let label = cli.name.unwrap_or_else(|| server.clone());
         let stream_settings =
             app::StreamSettings::new(cli.fps, cli.bitrate_mbps, cli.idr_refresh_ms);
         return app::run_window_worker(
             runtime.handle().clone(),
-            ip,
-            name,
             identity,
-            stream_settings,
-            cli.verbose,
+            app::WorkerLaunch {
+                server_uniqueid: server,
+                label,
+                address_hint: cli.ip,
+                settings: stream_settings,
+                verbose: cli.verbose,
+            },
         );
     }
 
@@ -81,6 +84,17 @@ fn run() -> Result<(), String> {
         return Err("no online Sunshine servers found".to_string());
     }
 
+    let migration = runtime.block_on(migrate_legacy_pins(
+        &mut identity,
+        &hosts,
+        Duration::from_millis(800),
+    ));
+    if migration.migrated_any {
+        identity
+            .save(&config_dir)
+            .map_err(|error| format!("failed to save migrated identity: {error}"))?;
+    }
+
     let selected = MultiSelect::new("Select Mac Studio servers:", hosts)
         .prompt()
         .map_err(|error| format!("prompt cancelled: {error}"))?;
@@ -93,10 +107,12 @@ fn run() -> Result<(), String> {
     spawn_workers(
         &selected,
         cli.config_dir.as_deref(),
-        cli.fps,
-        cli.bitrate_mbps,
-        cli.idr_refresh_ms,
-        cli.verbose,
+        WorkerSettings {
+            fps: cli.fps,
+            bitrate_mbps: cli.bitrate_mbps,
+            idr_refresh_ms: cli.idr_refresh_ms,
+            verbose: cli.verbose,
+        },
     )?;
     Ok(())
 }
@@ -131,14 +147,11 @@ fn pair_selected_hosts(
     Ok(())
 }
 
-// [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+// [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
 fn spawn_workers(
     hosts: &[DiscoveredHost],
     config_dir: Option<&std::path::Path>,
-    fps: u32,
-    bitrate_mbps: u32,
-    idr_refresh_ms: u64,
-    verbose: bool,
+    settings: WorkerSettings,
 ) -> Result<(), String> {
     let executable =
         std::env::current_exe().map_err(|error| format!("failed to locate executable: {error}"))?;
@@ -150,15 +163,7 @@ fn spawn_workers(
     let link_paths = sunlight_client::cli::ensure_worker_links(&executable, &link_dir, hosts)?;
     for (host, link_path) in hosts.iter().zip(link_paths.iter()) {
         println!("Launching worker for {} ({})...", host.label, host.ip);
-        let mut command = build_worker_command(
-            link_path,
-            host,
-            config_dir,
-            fps,
-            bitrate_mbps,
-            idr_refresh_ms,
-            verbose,
-        );
+        let mut command = build_worker_command(link_path, host, config_dir, settings);
         command
             .spawn()
             .map_err(|error| format!("failed to spawn worker for {}: {error}", host.ip))?;

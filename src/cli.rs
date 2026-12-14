@@ -41,7 +41,11 @@ pub struct Cli {
     #[arg(long, hide = true)]
     pub window_worker: bool,
 
-    /// Target host IP (used with --window-worker)
+    /// Stable Sunshine uniqueid (used with --window-worker)
+    #[arg(long, hide = true)]
+    pub server: Option<String>,
+
+    /// Address hint (used with --window-worker)
     #[arg(long, hide = true)]
     pub ip: Option<String>,
 
@@ -78,27 +82,31 @@ pub struct Cli {
     pub version_flag: Option<bool>,
 }
 
-pub fn worker_arguments(
-    host: &DiscoveredHost,
-    fps: u32,
-    bitrate_mbps: u32,
-    idr_refresh_ms: u64,
-    verbose: bool,
-) -> Vec<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkerSettings {
+    pub fps: u32,
+    pub bitrate_mbps: u32,
+    pub idr_refresh_ms: u64,
+    pub verbose: bool,
+}
+
+pub fn worker_arguments(host: &DiscoveredHost, settings: WorkerSettings) -> Vec<String> {
     let mut arguments = vec![
         "--window-worker".to_string(),
-        "--ip".to_string(),
-        host.ip.clone(),
+        "--server".to_string(),
+        host.uniqueid.clone(),
         "--name".to_string(),
         host.label.clone(),
+        "--ip".to_string(),
+        host.ip.clone(),
         "--fps".to_string(),
-        fps.to_string(),
+        settings.fps.to_string(),
         "--bitrate".to_string(),
-        bitrate_mbps.to_string(),
+        settings.bitrate_mbps.to_string(),
         "--idr-refresh-ms".to_string(),
-        idr_refresh_ms.to_string(),
+        settings.idr_refresh_ms.to_string(),
     ];
-    if verbose {
+    if settings.verbose {
         arguments.push("--verbose".to_string());
     }
     arguments
@@ -152,19 +160,10 @@ pub fn build_worker_command(
     executable: &Path,
     host: &DiscoveredHost,
     config_dir: Option<&Path>,
-    fps: u32,
-    bitrate_mbps: u32,
-    idr_refresh_ms: u64,
-    verbose: bool,
+    settings: WorkerSettings,
 ) -> Command {
     let mut command = Command::new(executable);
-    command.args(worker_arguments(
-        host,
-        fps,
-        bitrate_mbps,
-        idr_refresh_ms,
-        verbose,
-    ));
+    command.args(worker_arguments(host, settings));
     if let Some(config_dir) = config_dir {
         command.arg("--config-dir").arg(config_dir);
     }
@@ -177,16 +176,26 @@ mod tests {
 
     // @verifies C009
     #[test]
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn c009_worker_command_is_exactly_one_per_selection() {
         let host = DiscoveredHost {
             ip: "10.0.0.2".to_string(),
             label: "studio".to_string(),
             server_hostname: "studio".to_string(),
+            uniqueid: "studio-uniqueid".to_string(),
             paired: true,
         };
-        let command =
-            build_worker_command(Path::new("/tmp/sunlight"), &host, None, 30, 5, 2500, false);
+        let command = build_worker_command(
+            Path::new("/tmp/sunlight"),
+            &host,
+            None,
+            WorkerSettings {
+                fps: 30,
+                bitrate_mbps: 5,
+                idr_refresh_ms: 2500,
+                verbose: false,
+            },
+        );
         let arguments: Vec<String> = command
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
@@ -195,10 +204,12 @@ mod tests {
             arguments,
             vec![
                 "--window-worker",
-                "--ip",
-                "10.0.0.2",
+                "--server",
+                "studio-uniqueid",
                 "--name",
                 "studio",
+                "--ip",
+                "10.0.0.2",
                 "--fps",
                 "30",
                 "--bitrate",
@@ -208,8 +219,17 @@ mod tests {
             ]
         );
 
-        let verbose_command =
-            build_worker_command(Path::new("/tmp/sunlight"), &host, None, 30, 5, 2500, true);
+        let verbose_command = build_worker_command(
+            Path::new("/tmp/sunlight"),
+            &host,
+            None,
+            WorkerSettings {
+                fps: 30,
+                bitrate_mbps: 5,
+                idr_refresh_ms: 2500,
+                verbose: true,
+            },
+        );
         let verbose_arguments: Vec<String> = verbose_command
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
@@ -224,7 +244,7 @@ mod tests {
 
     // @verifies C009
     #[test]
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn c009_cli_parses_worker_and_launch_flags() {
         let cli = Cli::parse_from(["sunlight", "--hosts", "hosts.json", "--scan-ms", "500"]);
         assert_eq!(cli.hosts, Some(PathBuf::from("hosts.json")));
@@ -238,6 +258,8 @@ mod tests {
         let worker = Cli::parse_from([
             "sunlight",
             "--window-worker",
+            "--server",
+            "studio-uniqueid",
             "--ip",
             "10.0.0.2",
             "--name",
@@ -250,6 +272,7 @@ mod tests {
             "1500",
         ]);
         assert!(worker.window_worker);
+        assert_eq!(worker.server.as_deref(), Some("studio-uniqueid"));
         assert_eq!(worker.ip.as_deref(), Some("10.0.0.2"));
         assert_eq!(worker.fps, 24);
         assert_eq!(worker.bitrate_mbps, 3);
@@ -264,13 +287,14 @@ mod tests {
 
     // @verifies C009
     #[test]
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn c009_worker_link_names_the_process_after_the_host_label() {
         let link_dir = Path::new("/tmp/sunlight-workers");
         let host = DiscoveredHost {
             ip: "10.0.0.2".to_string(),
             label: "sh02".to_string(),
             server_hostname: "sh02".to_string(),
+            uniqueid: "sh02-uniqueid".to_string(),
             paired: true,
         };
         let link_path = worker_link_path(link_dir, &host);
@@ -289,7 +313,7 @@ mod tests {
 
     // @verifies C009
     #[test]
-    // [::TICKET::] PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-1 --for-spec --no-implementation-order`.
+    // [::TICKET::] PX-1, PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-1|PX-2)' --for-spec --no-implementation-order`.
     fn c009_worker_links_replace_stale_entries() -> Result<(), String> {
         let unique = format!(
             "sunlight-worker-link-test-{}-{}",
@@ -306,6 +330,7 @@ mod tests {
             ip: "10.0.0.2".to_string(),
             label: "sh02".to_string(),
             server_hostname: "sh02".to_string(),
+            uniqueid: "sh02-uniqueid".to_string(),
             paired: true,
         };
 

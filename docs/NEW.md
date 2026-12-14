@@ -3907,4 +3907,52 @@ Use Up/Down + Space to select servers, press Enter, and navigate all Mac Studios
 
 本設計書では、前回の監査で明らかになった **クレート不存在・GPL問題・ストリーミング未実装スタブ・偽陽性E2E・Sunshine 2026 `/api/pin` 不一致・500ms再接続欠落・スクロール取りこぼし・文字化けOSD・`sunshine_state.json` 誤判定・`LoginWindow` TCC の未検証仮定** をすべて排除しました。上記マークダウンをそのまま `IMPLEMENTATION_SPEC.md` としてリポジトリに保存し、Claude Code に実行させることで、`moonlight-common-c`（BSD-3-Clause）＋ 2026年12月最新 crate 群による完全実装と本物のループバック E2E 検証まで一貫して完遂できます。
 
+---
+
+## 8. Stable Server Identity and Address-Change Recovery (PX-2)
+
+### 8.1 Trust model
+
+A completed pairing stores a `PairedServerRecord` under the Sunshine
+`/serverinfo` `uniqueid`:
+
+```text
+paired_servers[uniqueid] = {
+  cert_pem,
+  hostname,
+  label,
+  last_address,
+}
+```
+
+The certificate remains the cryptographic trust anchor. The `uniqueid` is the
+stable logical identity, and the IPv4 address is only a hint. Legacy
+`paired_server_certs[address]` entries are read once by the manager and moved
+to the uniqueid-keyed record after a pinned handshake proves the certificate
+and the uniqueid belong together.
+
+### 8.2 Address-change recovery
+
+1. The worker owns a `ServerTarget { uniqueid, label, last_address }`, never a
+   fixed address.
+2. On every reconnect attempt it tries `last_address` first, then re-resolves
+   `_nvstream._tcp` and probes each candidate with its single pinned
+   certificate.
+3. A candidate is accepted only when `/serverinfo` reports the expected
+   `uniqueid` and `PairStatus=1`.
+4. The session is resumed; a rejected resume falls back to cancel-then-launch.
+5. The window stays open, the OSD shows `reconnecting <label> (<address>)`, and
+   the picture resumes from an IDR.
+
+### 8.3 Safety boundary
+
+- Only certificates explicitly stored by a completed pairing are accepted.
+- A different certificate produces `CertificateChanged` and requires an
+  explicit re-pair; it is never accepted automatically.
+- Post-pairing requests never use `danger_accept_invalid_certs` and never fall
+  back to the pre-pairing bootstrap.
+- Reconnect delays use a bounded exponential schedule with jitter instead of a
+  fixed 500ms retry.
+
+
 ```

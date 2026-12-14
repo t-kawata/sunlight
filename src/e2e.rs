@@ -10,7 +10,10 @@ use crate::identity::ClientIdentity;
 use crate::input::{WINDOWS_VK_KANA, keycode_to_win32_vk};
 use crate::pairing::{HttpPairingApi, PinApprovalMode, generate_pin, pair_with_host};
 use crate::render::VideoRenderer;
-use crate::sunshine_api::{HostEndpoint, TlsTrust, fetch_server_info, launch_or_resume_desktop};
+use crate::sunshine_api::{
+    HostEndpoint, PinnedCertificates, SessionGeometry, TlsTrust, fetch_server_info,
+    resume_or_launch_desktop,
+};
 use crate::transport::{LimelightTransport, StreamParams, StreamTransport};
 
 const E2E_FRAME_TIMEOUT: Duration = Duration::from_secs(12);
@@ -30,10 +33,11 @@ const BUTTON_LEFT: i32 = 0x01;
 const KEY_ACTION_DOWN: i8 = 0x03;
 const KEY_ACTION_UP: i8 = 0x04;
 
-fn trust_for(identity: &ClientIdentity, host: &str) -> TlsTrust {
+// [::TICKET::] PX-2, PX-1 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key='(PX-2|PX-1)' --for-spec --no-implementation-order`.
+fn trust_for(identity: &ClientIdentity, uniqueid: &str) -> TlsTrust {
     identity
-        .pinned_server_certificate(host)
-        .map(|certificate| TlsTrust::Pinned(certificate.to_string()))
+        .pinned_server(uniqueid)
+        .map(|record| TlsTrust::Pinned(PinnedCertificates::new([record.cert_pem.clone()])))
         .unwrap_or(TlsTrust::Bootstrap)
 }
 
@@ -41,20 +45,30 @@ async fn launch_params(
     endpoint: &HostEndpoint,
     identity: &ClientIdentity,
 ) -> Result<StreamParams, String> {
-    let trust = trust_for(identity, &endpoint.ip);
-    let info = fetch_server_info(endpoint, identity, &trust, Duration::from_secs(3))
-        .await
-        .map_err(|error| format!("serverinfo failed: {error}"))?;
+    // The harness starts from a disposable target, so this discovery probe is
+    // deliberately the pre-pairing Bootstrap path. The session request below
+    // uses the pinned record whenever one exists.
+    let info = fetch_server_info(
+        endpoint,
+        identity,
+        &TlsTrust::Bootstrap,
+        Duration::from_secs(3),
+    )
+    .await
+    .map_err(|error| format!("serverinfo failed: {error}"))?;
     if !info.paired {
         return Err("PairStatus is still 0".to_string());
     }
-    let launch = launch_or_resume_desktop(
+    let trust = trust_for(identity, &info.uniqueid);
+    let launch = resume_or_launch_desktop(
         endpoint,
         identity,
         &trust,
-        E2E_STREAM_WIDTH,
-        E2E_STREAM_HEIGHT,
-        E2E_FPS,
+        SessionGeometry {
+            width: E2E_STREAM_WIDTH,
+            height: E2E_STREAM_HEIGHT,
+            fps: E2E_FPS,
+        },
         info.current_game,
     )
     .await
@@ -208,19 +222,29 @@ fn send_input_roundtrip(
     Ok(())
 }
 
-pub async fn run_e2e_verify(
-    ip: &str,
-    admin_user: &str,
-    admin_pass: &str,
-    events_log_path: &Path,
-    config_dir: &Path,
-    restart_cmd: Option<&str>,
-) -> Result<(), String> {
+pub struct E2eConfig<'a> {
+    pub ip: &'a str,
+    pub admin_user: &'a str,
+    pub admin_pass: &'a str,
+    pub events_log_path: &'a Path,
+    pub config_dir: &'a Path,
+    pub restart_cmd: Option<&'a str>,
+}
+
+pub async fn run_e2e_verify(config: E2eConfig<'_>) -> Result<(), String> {
+    let E2eConfig {
+        ip,
+        admin_user,
+        admin_pass,
+        events_log_path,
+        config_dir,
+        restart_cmd,
+    } = config;
     crate::telemetry::init();
     let mut identity =
         ClientIdentity::load_or_create(config_dir).map_err(|error| error.to_string())?;
     let endpoint = HostEndpoint::new(ip);
-    let initial_trust = trust_for(&identity, ip);
+    let initial_trust = TlsTrust::Bootstrap;
     let before = fetch_server_info(&endpoint, &identity, &initial_trust, Duration::from_secs(3))
         .await
         .map_err(|error| format!("pre-pair /serverinfo failed: {error}"))?;

@@ -732,6 +732,13 @@ Implementation summary:
 - Key changes: five-phase pairing with concurrent PIN POST; TLS pinning via tls_certs_only; ordered frame queue; full VK/scroll mapping; native fullscreen adapter; non-blocking reconnect preparation; system plists; E2E target with key-capable NSWindow.
 - Test results: cargo fmt --check passed; cargo clippy --all-targets -- -D warnings passed; cargo test --all-targets passed (29 passed, 1 ignored hardware E2E); cargo build --release passed; installer logic tests passed; scan-crimes 0; find-all-stubs 0; quality checks 0 issues.
 - Hardware gate: the real loopback E2E and the C-03b LoginWindow TCC checklist are not executable in this environment because Sunshine is not installed and the physical TCC/Space gates are absent; they are recorded as justified testExceptions and an ignored hardware test.
+Review report (PX-1, 2026-12-14):
+- Status: reviewed. Contracts C001-C019 verified; final coverage 100%.
+- Build/tests: cargo fmt --check, cargo clippy --all-targets -- -D warnings, cargo test --all-targets, and cargo build --release passed; 2 ignored manual performance probes.
+- Annotation fix: tests/tls_pinning.rs lost its PX-1 provenance when PX-2 rewrote the file; the PX-1 annotation was restored and no AMBIGUOUS markers remain.
+- Quality findings: 55 advisory static-check findings (test .expect(), build.rs and CLI output, FFI unsafe blocks, long parameter lists). Production source passes the project quality_contract; the unsafe sites are the audited FFI/AppKit calls.
+- Contract interaction: PX-2 deliberately supersedes C014's fixed 500ms retry with the C023 bounded exponential schedule. The behavior change is documented in PX-2 and the updated C014 test.
+- External verification: physical TCC, LoginWindow capture, and real Space-swipe gates remain documented testExceptions.
 
 ## Additional Fields
 
@@ -741,6 +748,14 @@ Implementation summary:
 - Metrics: atomic counters for rx_bytes, rx_units, decoded_frames, reconnect_attempts, and active_workers; log a snapshot on every state transition and every five seconds while streaming.
 - Error tracking: typed errors with operation and host context; no silent fallback; installer failures name the failing check and the remediation.
 - Health check: worker heartbeat and transport state; E2E events log; installer writes a final summary with the paired device count and the TCC gate state.
+Review instrumentation (2026-12-14):
+- Contracts C001-C019 final coverage 100%; target stubs/crimes empty.
+- cargo fmt --check, cargo clippy --all-targets -- -D warnings, cargo test --all-targets, and cargo build --release pass.
+- PX-1 provenance restored on tests/tls_pinning.rs after PX-2 rewrote the file; no AMBIGUOUS markers remain.
+- Quality checker reports 55 advisory findings, mostly test .expect() and intentional build/CLI println!/eprintln! output; the production quality_contract confirms no unmarked stubs or unwrap.
+- Translatability: verb-phrase functions and domain nouns; generic info remains in a few ServerInfo bindings (advisory).
+- C014 fixed 500ms reconnect is superseded by PX-2 C023 bounded exponential backoff (250ms initial), documented in PX-2 and the updated C014 test.
+- Physical TCC/LoginWindow/Space-swipe gates remain documented testExceptions.
 
 ### Created At
 
@@ -762,7 +777,11 @@ Implementation summary:
 
 2026-12-12
 
-## PX-1 — implemented at 173 locations
+### Done At
+
+2026-12-11T17:28:30.290Z
+
+## PX-1 — implemented at 263 locations
 
 ### .claude/scripts/grill-me-for-rfc/guard-edit-surface.js
 
@@ -993,245 +1012,425 @@ function buildFixture() {
 fn main() {
 ```
 
-- Line 70
+- Line 75
+```rust
+fn read_release_version(version_path: &Path) -> String {
+```
+
+- Line 105
 ```rust
 fn find_openssl_root() -> String {
 ```
 
 ### src/app.rs
 
-- Line 41
+- Line 81
+```rust
+impl StreamSettings {
+```
+
+- Line 95
+```rust
+    fn default() -> Self {
+```
+
+- Line 112
+```rust
+    fn factor(&self) -> f64;
+```
+
+- Line 119
+```rust
+impl Jitter for UniformJitter {
+```
+
+- Line 121
+```rust
+    fn factor(&self) -> f64 {
+```
+
+- Line 130
+```rust
+impl Jitter for FixedJitter {
+```
+
+- Line 132
+```rust
+    fn factor(&self) -> f64 {
+```
+
+- Line 145
+```rust
+impl ReconnectPolicy {
+```
+
+- Line 169
+```rust
+impl Default for ReconnectPolicy {
+```
+
+- Line 171
+```rust
+    fn default() -> Self {
+```
+
+- Line 196
+```rust
+    fn resolve(&self, hint: ResolveHint<'_>) -> ResolveFuture;
+```
+
+- Line 202
+```rust
+impl HostResolver for MdnsHostResolver {
+```
+
+- Line 204
+```rust
+    fn resolve(&self, hint: ResolveHint<'_>) -> ResolveFuture {
+```
+
+- Line 233
 ```rust
     fn now(&self) -> Instant;
 ```
 
-- Line 48
+- Line 240
 ```rust
 impl Clock for SystemClock {
 ```
 
-- Line 50
+- Line 242
 ```rust
     fn now(&self) -> Instant {
 ```
 
-- Line 179
+- Line 281
+```rust
+    fn backoff_state(&self, now: Instant) -> ConnectionState {
+```
+
+- Line 423
+```rust
+type ProbeFuture = Pin<Box<dyn Future<Output = Result<ServerInfo, ApiError>> + Send>>;
+```
+
+- Line 456
 ```rust
 struct WorkerApp {
 ```
 
-- Line 198
+- Line 563
 ```rust
 impl WorkerApp {
 ```
 
-- Line 200
+- Line 565
 ```rust
     fn new(
 ```
 
-- Line 227
+- Line 597
 ```rust
     fn request_params(&mut self, now: Instant) {
 ```
 
-- Line 251
+- Line 621
 ```rust
     fn drain_params(&mut self, now: Instant) {
 ```
 
-- Line 265
+- Line 638
+```rust
+    fn reconnect_osd_label(&self, now: Instant) -> Option<String> {
+```
+
+- Line 662
 ```rust
     fn handle_redraw(&mut self, now: Instant) {
 ```
 
-- Line 304
+- Line 706
 ```rust
 impl ApplicationHandler for WorkerApp {
 ```
 
-- Line 306
+- Line 708
 ```rust
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
 ```
 
-- Line 335
+- Line 734
 ```rust
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
 ```
 
-- Line 407
+- Line 844
 ```rust
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
 ```
 
-- Line 459
+- Line 909
 ```rust
     struct FakeClock {
 ```
 
-- Line 464
+- Line 914
 ```rust
     impl FakeClock {
 ```
 
-- Line 466
+- Line 916
 ```rust
         fn at(now: Instant) -> Self {
 ```
 
-- Line 474
+- Line 924
 ```rust
     impl Clock for FakeClock {
 ```
 
-- Line 476
+- Line 926
 ```rust
         fn now(&self) -> Instant {
 ```
 
-- Line 486
+- Line 936
 ```rust
     struct FakeTransport {
 ```
 
-- Line 493
+- Line 946
 ```rust
     impl StreamTransport for FakeTransport {
 ```
 
-- Line 495
+- Line 948
 ```rust
         fn start(&mut self, _params: &StreamParams) -> Result<(), TransportError> {
 ```
 
-- Line 501
+- Line 954
 ```rust
         fn stop(&mut self) {
 ```
 
-- Line 506
+- Line 959
 ```rust
         fn is_connected(&self) -> bool {
 ```
 
-- Line 510
+- Line 963
 ```rust
         fn rx_bytes(&self) -> u64 {
 ```
 
-- Line 514
+- Line 967
 ```rust
         fn rx_units(&self) -> u64 {
 ```
 
-- Line 518
+- Line 971
 ```rust
         fn take_frame(&self) -> Option<VideoFramePacket> {
 ```
 
-- Line 522
+- Line 978
+```rust
+        fn request_idr(&self) {
+```
+
+- Line 983
+```rust
+        fn discard_until_idr(&self) {
+```
+
+- Line 991
 ```rust
         fn send_mouse_position(&self, x: i16, y: i16, width: i16, height: i16) {
 ```
 
-- Line 526
+- Line 995
 ```rust
         fn send_mouse_button(&self, action: i8, button: i32) {
 ```
 
-- Line 530
+- Line 999
 ```rust
         fn send_scroll(&self, x: i16, y: i16) {
 ```
 
-- Line 534
+- Line 1003
 ```rust
         fn send_key(&self, key: i16, action: i8, modifiers: i8) {
 ```
 
-- Line 540
+- Line 1009
 ```rust
     fn params() -> StreamParams {
 ```
 
-- Line 559
+- Line 1028
 ```rust
-    fn c014_occlusion_stops_and_retries_at_500ms() {
+    fn c014_occlusion_stops_transport_and_schedules_first_retry() {
 ```
 
-- Line 579
+- Line 1053
 ```rust
     fn c014_unexpected_drop_enters_backoff_and_recovers() {
 ```
 
-- Line 601
+- Line 1080
+```rust
+    fn c023_reconnect_policy_is_exponential_bounded_and_resettable() {
+```
+
+- Line 1111
+```rust
+    fn c023_failed_preparation_grows_the_next_delay() {
+```
+
+- Line 1210
 ```rust
     fn c014_idle_occluded_has_no_wake_deadline() {
 ```
 
+- Line 1218
+```rust
+    fn encoded_frames(count: usize) -> Result<Vec<VideoFramePacket>, String> {
+```
+
+- Line 1246
+```rust
+    fn c014_decode_drains_every_queued_frame_in_order() -> Result<(), String> {
+```
+
+- Line 1272
+```rust
+    fn c014_decode_failure_requests_idr_at_most_once_per_interval() -> Result<(), String> {
+```
+
+- Line 1299
+```rust
+    fn c014_window_title_is_the_host_label_only() {
+```
+
+- Line 1311
+```rust
+    fn c014_stream_settings_carry_the_idr_refresh_interval() {
+```
+
+- Line 1320
+```rust
+    fn c014_static_content_is_refreshed_by_a_periodic_idr() {
+```
+
+- Line 1335
+```rust
+    fn c014_recovery_and_refresh_share_one_request_timer() {
+```
+
 ### src/cli.rs
 
-- Line 89
+- Line 179
 ```rust
     fn c009_worker_command_is_exactly_one_per_selection() {
 ```
 
-- Line 110
+- Line 247
 ```rust
     fn c009_cli_parses_worker_and_launch_flags() {
 ```
 
+- Line 290
+```rust
+    fn c009_worker_link_names_the_process_after_the_host_label() {
+```
+
+- Line 316
+```rust
+    fn c009_worker_links_replace_stale_entries() -> Result<(), String> {
+```
+
+- Line 359
+```rust
+    fn c009_short_and_long_version_flags_print_the_version() {
+```
+
+- Line 371
+```rust
+    fn c009_cli_rejects_out_of_range_stream_settings() {
+```
+
 ### src/discovery.rs
 
-- Line 18
+- Line 21
 ```rust
     fn probe(&self, endpoint: HostEndpoint) -> ProbeFuture;
 ```
 
-- Line 27
+- Line 30
 ```rust
 impl HttpHostProbe {
 ```
 
-- Line 34
+- Line 37
 ```rust
 impl HostProbe for HttpHostProbe {
 ```
 
-- Line 36
+- Line 39
 ```rust
     fn probe(&self, endpoint: HostEndpoint) -> ProbeFuture {
 ```
 
-- Line 62
+- Line 86
+```rust
+impl ResolvedService {
+```
+
+- Line 119
+```rust
+    fn from_service_info(info: &mdns_sd::ResolvedService) -> Option<Self> {
+```
+
+- Line 146
 ```rust
 impl fmt::Display for DiscoveredHost {
 ```
 
-- Line 64
+- Line 148
 ```rust
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 ```
 
-- Line 214
+- Line 441
 ```rust
     fn c008_merge_and_label_precedence() {
 ```
 
-- Line 238
+- Line 465
 ```rust
         struct FakeProbe;
 ```
 
-- Line 240
+- Line 467
 ```rust
         impl HostProbe for FakeProbe {
 ```
 
-- Line 242
+- Line 469
 ```rust
             fn probe(&self, endpoint: HostEndpoint) -> ProbeFuture {
+```
+
+- Line 505
+```rust
+    fn c024_resolved_service_keeps_instance_target_and_addresses() {
+```
+
+- Line 532
+```rust
+    fn c024_probed_hosts_are_deduplicated_by_uniqueid() {
 ```
 
 ### src/e2e.rs
@@ -1241,31 +1440,106 @@ impl fmt::Display for DiscoveredHost {
 use std::path::Path;
 ```
 
+- Line 36
+```rust
+fn trust_for(identity: &ClientIdentity, uniqueid: &str) -> TlsTrust {
+```
+
 ### src/identity.rs
 
-- Line 37
+- Line 70
 ```rust
 impl ClientIdentity {
 ```
 
-- Line 125
+- Line 245
+```rust
+fn normalize_pem(pem: &str) -> String {
+```
+
+- Line 256
 ```rust
     fn c006_identity_signature_is_extractable() -> Result<(), IdentityError> {
 ```
 
+- Line 269
+```rust
+    fn c020_migrates_legacy_pin_by_certificate_and_uniqueid() -> Result<(), IdentityError> {
+```
+
+- Line 296
+```rust
+    fn c020_mismatch_preserves_legacy_pin_and_save_is_private() -> Result<(), IdentityError> {
+```
+
+- Line 341
+```rust
+    fn c020_migration_is_idempotent_and_rejects_empty_uniqueid() -> Result<(), IdentityError> {
+```
+
 ### src/input.rs
 
-- Line 184
+- Line 469
+```rust
+impl TrackpadGestureRouter {
+```
+
+- Line 560
 ```rust
 impl ScrollCoalescer {
 ```
 
-- Line 254
+- Line 627
 ```rust
     fn c013_vk_modifier_and_scroll_contract() {
 ```
 
-- Line 297
+- Line 670
+```rust
+    fn c013_japanese_keyboard_keys_map_to_their_windows_vk_codes() {
+```
+
+- Line 685
+```rust
+    fn c013_macos_jis_scancodes_map_to_kana_eisu_and_ro() {
+```
+
+- Line 757
+```rust
+    fn c013_two_finger_horizontal_swipe_maps_to_the_browser_back_and_forward() {
+```
+
+- Line 793
+```rust
+    fn c013_horizontal_swipe_navigates_once_and_swallows_the_rest_of_the_gesture() {
+```
+
+- Line 834
+```rust
+    fn c013_vertical_two_finger_scroll_still_scrolls() {
+```
+
+- Line 870
+```rust
+    fn c013_mouse_wheel_line_delta_never_navigates() {
+```
+
+- Line 894
+```rust
+    fn c013_short_or_diagonal_gesture_scrolls_instead_of_navigating() {
+```
+
+- Line 950
+```rust
+    fn c013_kana_key_is_forwarded_as_the_genuine_kana_virtual_key() {
+```
+
+- Line 1005
+```rust
+    fn c013_kana_tap_is_synthesized_from_the_key_up() {
+```
+
+- Line 1022
 ```rust
     fn c013_scroll_never_drops_a_trailing_event() {
 ```
@@ -1298,39 +1572,14 @@ pub mod cli;
 
 ### src/macos_window.rs
 
-- Line 2
+- Line 40
 ```rust
-    fn set_fullscreen_primary(&self);
+    fn c010_stream_window_is_shown_as_a_window_without_auto_fullscreen() {
 ```
 
-- Line 4
+- Line 52
 ```rust
-    fn toggle_fullscreen(&self);
-```
-
-- Line 58
-```rust
-    fn c010_fullscreen_adapter_is_native_and_single_call() {
-```
-
-- Line 61
-```rust
-        struct FakeAdapter {
-```
-
-- Line 65
-```rust
-        impl FullscreenAdapter for FakeAdapter {
-```
-
-- Line 67
-```rust
-            fn set_fullscreen_primary(&self) {
-```
-
-- Line 71
-```rust
-            fn toggle_fullscreen(&self) {
+    fn c010_stream_window_disables_the_input_method() {
 ```
 
 ### src/main.rs
@@ -1345,130 +1594,235 @@ fn main() {
 fn run() -> Result<(), String> {
 ```
 
-- Line 88
+- Line 120
 ```rust
 fn pair_selected_hosts(
 ```
 
-- Line 118
+- Line 150
 ```rust
 fn spawn_workers(
 ```
 
 ### src/pairing.rs
 
-- Line 60
+- Line 63
 ```rust
     fn get(&self, url: String) -> BoxFuture<Result<String, PairingError>>;
 ```
 
-- Line 62
+- Line 65
 ```rust
     fn post_json(
 ```
 
-- Line 76
+- Line 79
 ```rust
 impl HttpPairingApi {
 ```
 
-- Line 108
+- Line 111
 ```rust
 impl PairingApi for HttpPairingApi {
 ```
 
-- Line 110
+- Line 113
 ```rust
     fn get(&self, url: String) -> BoxFuture<Result<String, PairingError>> {
 ```
 
-- Line 136
+- Line 139
 ```rust
     fn post_json(
 ```
 
-- Line 274
+- Line 277
 ```rust
 fn check_paired_flag(xml: &str, phase: &'static str) -> Result<(), PairingError> {
 ```
 
-- Line 292
+- Line 295
 ```rust
 fn pairing_request(endpoint: &HostEndpoint, unique_id: &str, query: &str) -> String {
 ```
 
-- Line 504
+- Line 522
 ```rust
     fn c006_kdf_aes_and_der_signature() -> Result<(), PairingError> {
 ```
 
-- Line 523
+- Line 541
 ```rust
     fn c007_pairings_use_the_id_field() -> Result<(), PairingError> {
 ```
 
-- Line 552
+- Line 570
 ```rust
     struct BlockingPostApi {
 ```
 
-- Line 557
+- Line 575
 ```rust
     impl PairingApi for BlockingPostApi {
 ```
 
-- Line 559
+- Line 577
 ```rust
         fn get(&self, _url: String) -> BoxFuture<Result<String, PairingError>> {
 ```
 
-- Line 564
+- Line 582
 ```rust
         fn post_json(
 ```
 
 ### src/render.rs
 
-- Line 26
+- Line 37
 ```rust
 impl VideoRenderer {
 ```
 
-- Line 205
+- Line 411
+```rust
+    fn c015_stream_color_matrix_is_bt709_and_matches_the_negotiated_stream() {
+```
+
+- Line 425
+```rust
+    fn c015_bt709_conversion_uses_rec709_coefficients() {
+```
+
+- Line 477
 ```rust
     fn c015_bt601_conversion_and_osd_pixels() {
 ```
 
-- Line 233
+- Line 505
+```rust
+    fn c015_corrupt_access_unit_reports_failure_but_empty_input_does_not() -> Result<(), String> {
+```
+
+- Line 521
+```rust
+    fn c015_composite_preserves_aspect_ratio_with_letterbox() -> Result<(), String> {
+```
+
+- Line 548
+```rust
+    fn c015_upscale_blends_neighbouring_source_pixels() -> Result<(), String> {
+```
+
+- Line 572
+```rust
+    fn c015_matching_surface_size_copies_pixels_unchanged() -> Result<(), String> {
+```
+
+- Line 587
+```rust
+    fn c015_retina_upscale_stays_within_a_frame_budget() -> Result<(), String> {
+```
+
+- Line 613
+```rust
+    fn c015_1080p_decode_and_convert_stays_within_a_frame_budget() -> Result<(), String> {
+```
+
+- Line 644
 ```rust
     fn c015_h264_roundtrip_produces_a_frame() -> Result<(), String> {
 ```
 
 ### src/sunshine_api.rs
 
-- Line 24
+- Line 26
 ```rust
 impl HostEndpoint {
 ```
 
-- Line 179
+- Line 60
+```rust
+impl PinnedCertificates {
+```
+
+- Line 273
 ```rust
 fn require_xml_ok(xml: &str) -> Result<(), ApiError> {
 ```
 
-- Line 388
+- Line 414
+```rust
+fn verify_uniqueid(
+```
+
+- Line 431
+```rust
+fn classify_request_error(
+```
+
+- Line 459
+```rust
+fn error_chain_mentions_certificate(error: &(dyn std::error::Error + 'static)) -> bool {
+```
+
+- Line 476
+```rust
+fn certificate_sha256(pem: &str) -> Result<String, ApiError> {
+```
+
+- Line 553
+```rust
+enum SessionVerb {
+```
+
+- Line 559
+```rust
+impl SessionVerb {
+```
+
+- Line 561
+```rust
+    fn as_str(self) -> &'static str {
+```
+
+- Line 572
+```rust
+fn initial_session_verb(current_game: u32) -> SessionVerb {
+```
+
+- Line 583
+```rust
+enum SessionFallback {
+```
+
+- Line 592
+```rust
+fn generate_rikey() -> ([u8; 16], u32) {
+```
+
+- Line 601
+```rust
+struct SessionRequest<'a> {
+```
+
+- Line 746
 ```rust
     fn c011_launch_validation_accepts_only_complete_sessions() {
 ```
 
-- Line 405
+- Line 763
 ```rust
-    fn c011_resume_is_a_valid_launch() {
+    fn c011_resume_is_a_valid_launch() -> Result<(), ApiError> {
 ```
 
-- Line 414
+- Line 773
 ```rust
-    fn c006_server_info_parser_reports_pair_status() {
+    fn c006_server_info_parser_reports_pair_status() -> Result<(), ApiError> {
+```
+
+- Line 787
+```rust
+    fn c025_resume_rejection_falls_back_to_cancel_then_launch() {
 ```
 
 ### src/telemetry.rs
@@ -1480,164 +1834,189 @@ fn require_xml_ok(xml: &str) -> Result<(), ApiError> {
 
 ### src/transport.rs
 
-- Line 66
+- Line 68
 ```rust
 impl FrameQueue {
 ```
 
-- Line 119
+- Line 132
 ```rust
     fn start(&mut self, params: &StreamParams) -> Result<(), TransportError>;
 ```
 
-- Line 121
+- Line 134
 ```rust
     fn stop(&mut self);
 ```
 
-- Line 123
+- Line 136
 ```rust
     fn is_connected(&self) -> bool;
 ```
 
-- Line 125
+- Line 138
 ```rust
     fn rx_bytes(&self) -> u64;
 ```
 
-- Line 127
+- Line 140
 ```rust
     fn rx_units(&self) -> u64;
 ```
 
-- Line 129
+- Line 142
 ```rust
     fn take_frame(&self) -> Option<VideoFramePacket>;
 ```
 
-- Line 131
+- Line 144
+```rust
+    fn request_idr(&self);
+```
+
+- Line 146
+```rust
+    fn discard_until_idr(&self);
+```
+
+- Line 148
 ```rust
     fn send_mouse_position(&self, x: i16, y: i16, reference_width: i16, reference_height: i16);
 ```
 
-- Line 133
+- Line 150
 ```rust
     fn send_mouse_button(&self, action: i8, button: i32);
 ```
 
-- Line 135
+- Line 152
 ```rust
     fn send_scroll(&self, delta_x: i16, delta_y: i16);
 ```
 
-- Line 137
+- Line 154
 ```rust
     fn send_key(&self, virtual_key: i16, action: i8, modifiers: i8);
 ```
 
-- Line 141
+- Line 158
 ```rust
 struct GlobalCallbackSink {
 ```
 
-- Line 152
+- Line 169
 ```rust
 fn sink_cell() -> &'static Mutex<Option<GlobalCallbackSink>> {
 ```
 
-- Line 275
+- Line 293
 ```rust
 impl Default for LimelightTransport {
 ```
 
-- Line 277
+- Line 295
 ```rust
     fn default() -> Self {
 ```
 
-- Line 283
+- Line 301
 ```rust
 impl LimelightTransport {
 ```
 
-- Line 301
+- Line 319
 ```rust
 impl StreamTransport for LimelightTransport {
 ```
 
-- Line 303
+- Line 321
 ```rust
     fn start(&mut self, params: &StreamParams) -> Result<(), TransportError> {
 ```
 
-- Line 396
+- Line 414
 ```rust
     fn stop(&mut self) {
 ```
 
-- Line 408
+- Line 426
 ```rust
     fn is_connected(&self) -> bool {
 ```
 
-- Line 413
+- Line 431
 ```rust
     fn rx_bytes(&self) -> u64 {
 ```
 
-- Line 418
+- Line 436
 ```rust
     fn rx_units(&self) -> u64 {
 ```
 
-- Line 423
+- Line 441
 ```rust
     fn take_frame(&self) -> Option<VideoFramePacket> {
 ```
 
-- Line 428
+- Line 446
+```rust
+    fn request_idr(&self) {
+```
+
+- Line 454
+```rust
+    fn discard_until_idr(&self) {
+```
+
+- Line 461
 ```rust
     fn send_mouse_position(&self, x: i16, y: i16, reference_width: i16, reference_height: i16) {
 ```
 
-- Line 435
+- Line 468
 ```rust
     fn send_mouse_button(&self, action: i8, button: i32) {
 ```
 
-- Line 442
+- Line 475
 ```rust
     fn send_scroll(&self, delta_x: i16, delta_y: i16) {
 ```
 
-- Line 456
+- Line 489
 ```rust
     fn send_key(&self, virtual_key: i16, action: i8, modifiers: i8) {
 ```
 
-- Line 464
+- Line 497
 ```rust
 impl Drop for LimelightTransport {
 ```
 
-- Line 466
+- Line 499
 ```rust
     fn drop(&mut self) {
 ```
 
-- Line 476
+- Line 509
 ```rust
     fn frame(sequence: u64, is_idr: bool) -> VideoFramePacket {
 ```
 
-- Line 487
+- Line 521
 ```rust
     fn c012_frame_queue_preserves_order_and_requests_idr_on_overflow() {
 ```
 
-- Line 503
+- Line 537
 ```rust
     fn c012_frame_queue_does_not_overwrite_an_unread_idr() {
+```
+
+- Line 549
+```rust
+    fn c012_reset_to_idr_drops_the_broken_reference_chain() {
 ```
 
 ### tests/build_contract.rs
@@ -1661,16 +2040,21 @@ fn c018_documentation_and_scripts_have_no_markdown_autolinks() {
 fn c016_e2e_harness_and_keyable_target_contract() {
 ```
 
-- Line 44
+- Line 69
 ```rust
 fn c016_real_loopback_e2e() {
 ```
 
 ### tests/installer_contract.rs
 
-- Line 6
+- Line 7
 ```rust
 fn c003_c004_installer_contract() {
+```
+
+- Line 18
+```rust
+fn c002_virtual_display_can_be_promoted_to_the_main_display() {
 ```
 
 ### tests/quality_contract.rs
@@ -1680,9 +2064,104 @@ fn c003_c004_installer_contract() {
 fn c019_production_sources_have_no_unmarked_stubs_or_unwrap() {
 ```
 
-### tests/tls_pinning.rs
+### tests/session_resume.rs
+
+- Line 10
+```rust
+// [::TICKET::] PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-2 --for-spec --no-implementation-order`.
+```
+
+### tests/setup_contract.rs
+
+- Line 6
+```rust
+fn c018_client_setup_is_non_root_and_does_not_manage_sunshine() {
+```
+
+- Line 66
+```rust
+fn c018_client_setup_enables_japanese_and_abc_input_sources() {
+```
+
+- Line 89
+```rust
+fn c018_local_e2e_setup_is_separate_and_requires_explicit_virtualhid_sudo() {
+```
+
+- Line 177
+```rust
+fn c018_server_installer_verifies_sunshine_capture_after_tcc() {
+```
+
+- Line 278
+```rust
+fn c018_readme_documents_the_three_setup_paths() {
+```
+
+### tests/support/mock.rs
+
+- Line 36
+```rust
+impl MockSunshine {
+```
+
+- Line 113
+```rust
+impl Drop for MockSunshine {
+```
+
+- Line 115
+```rust
+    fn drop(&mut self) {
+```
+
+- Line 123
+```rust
+fn free_port() -> Result<u16, String> {
+```
+
+### tests/support/mock_sunshine.mjs
 
 - Line 8
+```
+function readArg(name) {
+```
+
+- Line 26
+```
+function send(res, status, body) {
+```
+
+- Line 66
+```
+function shutdown() {
+```
+
+### tests/support/mod.rs
+
+- Line 2
+```rust
+// [::TICKET::] PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-2 --for-spec --no-implementation-order`.
+```
+
+### tests/tls_pinning.rs
+
+- Line 12
 ```rust
 fn c017_pinned_trust_uses_only_the_provided_certificate() -> Result<(), String> {
+```
+
+- Line 29
+```rust
+fn c022_pinned_certificates_expose_sha256_fingerprints() -> Result<(), String> {
+```
+
+- Line 47
+```rust
+fn c022_pinned_builder_never_uses_danger_accept_invalid_certs() -> Result<(), String> {
+```
+
+- Line 75
+```rust
+fn c022_empty_pinned_set_is_rejected() {
 ```
