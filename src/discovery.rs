@@ -291,6 +291,28 @@ pub struct MigrationReport {
     pub migrated_any: bool,
 }
 
+/// Returns every legacy pin as a migration candidate for `host_ip`.
+///
+/// A DHCP move leaves the pin under the old address, so filtering by the
+/// current address would strand exactly the servers this migration exists to
+/// repair. The same-address pin is tried first, then the rest in a stable
+/// order.
+// [::TICKET::] PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-2 --for-spec --no-implementation-order`.
+fn legacy_pin_candidates(identity: &ClientIdentity, host_ip: &str) -> Vec<(String, String)> {
+    let mut candidates: Vec<(String, String)> = identity
+        .legacy_pins()
+        .map(|(address, certificate)| (address.to_string(), certificate.to_string()))
+        .collect();
+    candidates.sort_by(|left, right| {
+        let left_priority = if left.0 == host_ip { 0 } else { 1 };
+        let right_priority = if right.0 == host_ip { 0 } else { 1 };
+        left_priority
+            .cmp(&right_priority)
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    candidates
+}
+
 /// Moves legacy address-keyed pins to their stable `uniqueid` once the caller
 /// has discovered the current address of each paired host.
 ///
@@ -307,14 +329,7 @@ pub async fn migrate_legacy_pins(
         if identity.pinned_server(&host.uniqueid).is_ok() {
             continue;
         }
-        let legacy_pins: Vec<(String, String)> = identity
-            .legacy_pins()
-            .map(|(address, certificate)| (address.to_string(), certificate.to_string()))
-            .collect();
-        for (address, certificate) in legacy_pins {
-            if address != host.ip {
-                continue;
-            }
+        for (address, certificate) in legacy_pin_candidates(identity, &host.ip) {
             let endpoint = HostEndpoint::new(host.ip.clone());
             let trust = TlsTrust::Pinned(PinnedCertificates::new([certificate.clone()]));
             match probe_server(&endpoint, identity, &trust, timeout).await {
@@ -338,6 +353,9 @@ pub async fn migrate_legacy_pins(
                         uniqueid: info.uniqueid,
                         migrated,
                     });
+                    if migrated {
+                        break;
+                    }
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -547,5 +565,49 @@ mod tests {
         ]);
         assert_eq!(deduplicated.len(), 2);
         assert_eq!(deduplicated["server-1"].endpoint.ip, "192.168.0.7");
+    }
+
+    // @verifies C020
+    #[test]
+    // [::TICKET::] PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-2 --for-spec --no-implementation-order`.
+    fn c020_migration_considers_legacy_pins_from_other_addresses() -> Result<(), String> {
+        let mut identity =
+            ClientIdentity::generate_ephemeral().map_err(|error| error.to_string())?;
+        identity
+            .paired_server_certs
+            .insert("192.168.0.14".to_string(), "cert-sh02".to_string());
+
+        let candidates = legacy_pin_candidates(&identity, "192.168.0.7");
+        assert_eq!(
+            candidates,
+            vec![("192.168.0.14".to_string(), "cert-sh02".to_string())],
+            "a legacy pin stored at an old address must remain a migration candidate"
+        );
+        Ok(())
+    }
+
+    // @verifies C020
+    #[test]
+    // [::TICKET::] PX-2 changes. Details: `node "$(git rev-parse --show-toplevel)/.claude/scripts/tickets/show-ticket-context.js" --ticket-key=PX-2 --for-spec --no-implementation-order`.
+    fn c020_migration_prefers_same_address_but_keeps_the_rest() -> Result<(), String> {
+        let mut identity =
+            ClientIdentity::generate_ephemeral().map_err(|error| error.to_string())?;
+        identity
+            .paired_server_certs
+            .insert("192.168.0.14".to_string(), "cert-sh02".to_string());
+        identity
+            .paired_server_certs
+            .insert("192.168.0.7".to_string(), "cert-old-sh03".to_string());
+
+        let candidates = legacy_pin_candidates(&identity, "192.168.0.7");
+        assert_eq!(
+            candidates,
+            vec![
+                ("192.168.0.7".to_string(), "cert-old-sh03".to_string()),
+                ("192.168.0.14".to_string(), "cert-sh02".to_string()),
+            ],
+            "the current address should be tried first, then every other legacy pin"
+        );
+        Ok(())
     }
 }
