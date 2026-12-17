@@ -34,7 +34,7 @@ const server = https.createServer(
   { key, cert, requestCert: true, rejectUnauthorized: false },
   (req, res) => {
     const path = req.url.split('?')[0];
-    fs.appendFileSync(requestLog, `${path}\n`);
+    fs.appendFileSync(requestLog, `${path}\n${req.url}\n`);
     if (path === '/serverinfo') {
       send(res, 200, `<root status_code="200"><hostname>sh03</hostname><uniqueid>${uniqueid}</uniqueid><PairStatus>${pairStatus}</PairStatus><appversion>7.1.431.-1</appversion><GfeVersion>3.23.0.74</GfeVersion><currentgame>${currentGame}</currentgame><ServerCodecModeSupport>256</ServerCodecModeSupport><HttpsPort>${port}</HttpsPort><ExternalPort>${port}</ExternalPort></root>`);
       return;

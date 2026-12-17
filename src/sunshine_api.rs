@@ -621,8 +621,9 @@ async fn request_session(request: SessionRequest<'_>) -> Result<LaunchInfo, ApiE
     let height = geometry.height;
     let fps = geometry.fps;
     let (rikey, rikey_id) = generate_rikey();
+    // localAudioPlayMode=1 keeps Sunshine's macOS audio tap unmuted so the host speakers stay audible while streaming.
     let url = endpoint.https_url(&format!(
-        "/{}?uniqueid={}&appid={app_id}&mode={width}x{height}x{fps}&additionalStates=1&sops=0&rikey={}&rikeyid={rikey_id}&localAudioPlayMode=0&surroundAudioInfo=196610&remoteControllersBitmap=0&gcmap=0&gcpersist=0",
+        "/{}?uniqueid={}&appid={app_id}&mode={width}x{height}x{fps}&additionalStates=1&sops=0&rikey={}&rikeyid={rikey_id}&localAudioPlayMode=1&surroundAudioInfo=196610&remoteControllersBitmap=0&gcmap=0&gcpersist=0",
         verb.as_str(),
         identity.unique_id,
         hex::encode(rikey),

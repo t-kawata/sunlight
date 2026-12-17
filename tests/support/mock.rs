@@ -1,9 +1,12 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ECDSA_P256_SHA256};
+
+static MOCK_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub struct TestCert {
     pub cert_pem: String,
@@ -41,8 +44,11 @@ impl MockSunshine {
         pair_status: u8,
         current_game: u32,
     ) -> Result<Self, String> {
+        // macOS rounds the system clock to microseconds, so parallel tests can
+        // read the same timestamp and delete each other's shared temp directory.
+        let sequence = MOCK_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let unique = format!(
-            "sunlight-mock-{}-{}",
+            "sunlight-mock-{}-{}-{sequence}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
